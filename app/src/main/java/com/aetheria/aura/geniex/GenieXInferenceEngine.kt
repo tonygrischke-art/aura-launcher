@@ -15,7 +15,7 @@ import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.ModelPaths
 import com.geniex.sdk.bean.ModelPullInput
-import com.geniex.sdk.bean.ModelPullProgress
+import com.geniex.sdk.bean.ModelType
 import com.geniex.sdk.bean.VlmChatMessage
 import com.geniex.sdk.bean.VlmContent
 import com.geniex.sdk.bean.VlmCreateInput
@@ -116,25 +116,32 @@ class GenieXInferenceEngine private constructor(
                 model_name = modelName,
                 precision = precision,
                 hub = hub,
+                local_path = null,
+                hf_token = null,
                 chipset = chipset,
-                display_name = displayName
+                display_name = displayName,
+                model_type = ModelType.VLM // We default to VLM since we want vision capability
             )
 
-            val result = ModelManagerWrapper.pullFlow(input)
+            val result = ModelManagerWrapper.INSTANCE.pullFlow(input)
             var success = false
             result.collect { progress ->
                 when (progress) {
-                    is ModelPullProgress.Completed -> {
-                        Timber.tag(TAG).i("Model downloaded: ${progress.modelName}")
+                    is ModelManagerWrapper.PullEvent.Completed -> {
+                        Timber.tag(TAG).i("Model downloaded: $modelName")
                         success = true
                     }
-                    is ModelPullProgress.Progress -> {
-                        Timber.tag(TAG).d("Download progress: ${progress.fraction * 100}%")
+                    is ModelManagerWrapper.PullEvent.Progress -> {
+                        val totalBytes = progress.files.sumOf { it.total_bytes }
+                        val downloadedBytes = progress.files.sumOf { it.downloaded_bytes }
+                        if (totalBytes > 0) {
+                            val fraction = downloadedBytes.toDouble() / totalBytes
+                            Timber.tag(TAG).d("Download progress: ${(fraction * 100).toInt()}%")
+                        }
                     }
-                    is ModelPullProgress.Error -> {
-                        Timber.tag(TAG).e(progress.throwable, "Download failed")
+                    is ModelManagerWrapper.PullEvent.Error -> {
+                        Timber.tag(TAG).e("Download failed: code=${progress.code}, message=${progress.message}")
                     }
-                    else -> Timber.tag(TAG).d("Unhandled progress type: ${progress::class.simpleName}")
                 }
             }
             success
@@ -158,7 +165,14 @@ class GenieXInferenceEngine private constructor(
     ): Boolean {
         return withContext(Dispatchers.IO) {
             // Get model paths from the manager
-            val paths: ModelPaths? = ModelManagerWrapper.getPaths(modelName)
+            val pathsResult = ModelManagerWrapper.INSTANCE.getPaths(modelName)
+            val paths: ModelPaths? = try {
+                pathsResult.getOrNull()
+            } catch (e: Exception) {
+                Timber.tag(TAG).e(e, "Failed to get model paths")
+                null
+            }
+
             if (paths == null) {
                 Timber.tag(TAG).e("Model paths not found for $modelName — download it first")
                 return@withContext false
@@ -169,17 +183,52 @@ class GenieXInferenceEngine private constructor(
 
             val isQairt = resolvedRuntimeId == "qairt"
 
+            // Map computeUnit string to ComputeUnitValue enum
+            val computeUnitValue = when (computeUnit.toLowerCase()) {
+                "npu", "htp0" -> ComputeUnitValue.NPU
+                "gpu" -> ComputeUnitValue.GPU
+                "cpu" -> ComputeUnitValue.CPU
+                "hybrid" -> ComputeUnitValue.HYBRID
+                else -> ComputeUnitValue.NPU
+            }
+
             // Configure model config based on runtime
             val config = if (isQairt) {
-                // QAIRT requires nCtx=0 and nGpuLayers=0 (fixed at compile time)
-                ModelConfig(nCtx = 0, nGpuLayers = 0)
+                // QAIRT requires minimal config
+                ModelConfig(
+                    nCtx = 0,
+                    nThreads = 0,
+                    nThreadsBatch = 0,
+                    nBatch = 0,
+                    nUBatch = 0,
+                    nSeqMax = 0,
+                    nGpuLayers = 0,
+                    chat_template_path = "",
+                    chat_template_content = "",
+                    spec_type = "",
+                    spec_draft_model = "",
+                    spec_n_max = 0,
+                    spec_n_min = 0,
+                    spec_p_min = 0f,
+                    power_mode = ""
+                )
             } else {
                 ModelConfig(
                     nCtx = if (isVlm) vlmContextSize(vlmVisionConfig) else 4096,
+                    nThreads = if (isVlm) 4 else 0,
+                    nThreadsBatch = 0,
+                    nBatch = if (isVlm) 2048 else 0,
+                    nUBatch = if (isVlm) 512 else 0,
+                    nSeqMax = 0,
                     nGpuLayers = nGpuLayers,
-                    nBatch = if (isVlm) 2048 else null,
-                    nUBatch = if (isVlm) 512 else null,
-                    nThreads = if (isVlm) 4 else null
+                    chat_template_path = "",
+                    chat_template_content = "",
+                    spec_type = "",
+                    spec_draft_model = "",
+                    spec_n_max = 0,
+                    spec_n_min = 0,
+                    spec_p_min = 0f,
+                    power_mode = ""
                 )
             }
 
@@ -190,17 +239,17 @@ class GenieXInferenceEngine private constructor(
                     Timber.tag(TAG).d("vision tower: ${it.imageSize}px, patch ${it.patchSize}, merge ${it.spatialMergeSize} -> ${it.tokenCount} image tokens")
                 } ?: Timber.tag(TAG).w("no vision config from mmproj; preprocessing at 448")
 
-                vlmWrapper = VlmWrapper
-                    .builder()
-                    .vlmCreateInput(
-                        VlmCreateInput(
-                            model_path = paths.model_path,
-                            mmproj_path = paths.mmproj_path,
-                            config = config,
-                            runtime_id = resolvedRuntimeId,
-                            compute_unit = computeUnit
-                        )
-                    )
+                val vlmCreateInput = VlmCreateInput(
+                    model_path = paths.model_path,
+                    mmproj_path = paths.mmproj_path ?: "",
+                    config = config,
+                    runtime_id = resolvedRuntimeId,
+                    compute_unit = computeUnitValue.name,
+                    vit_device_id = ""
+                )
+
+                vlmWrapper = VlmWrapper.Builder()
+                    .vlmCreateInput(vlmCreateInput)
                     .build()
                     .getOrThrow()
 
@@ -208,17 +257,16 @@ class GenieXInferenceEngine private constructor(
                 Timber.tag(TAG).i("VLM loaded with runtime: $resolvedRuntimeId, compute unit: $computeUnit")
             } else {
                 // Load LLM
-                llmWrapper = LlmWrapper
-                    .builder()
-                    .llmCreateInput(
-                        LlmCreateInput(
-                            model_path = paths.model_path,
-                            tokenizer_path = paths.tokenizer_path,
-                            config = config,
-                            runtime_id = resolvedRuntimeId,
-                            compute_unit = computeUnit
-                        )
-                    )
+                val llmCreateInput = LlmCreateInput(
+                    model_path = paths.model_path,
+                    tokenizer_path = paths.tokenizer_path ?: "",
+                    config = config,
+                    runtime_id = resolvedRuntimeId,
+                    compute_unit = computeUnitValue.name
+                )
+
+                llmWrapper = LlmWrapper.Builder()
+                    .llmCreateInput(llmCreateInput)
                     .build()
                     .getOrThrow()
 
@@ -233,9 +281,9 @@ class GenieXInferenceEngine private constructor(
             // Report active backend
             val backendLabel = when {
                 isQairt -> "NPU_QAIRT"
-                computeUnit == "npu" || computeUnit == "HTP0" -> "NPU_llama_cpp"
-                computeUnit == "gpu" -> "GPU_llama_cpp"
-                computeUnit == "cpu" -> "CPU_llama_cpp"
+                computeUnit.toLowerCase() == "npu" || computeUnit.toLowerCase() == "htp0" -> "NPU_llama_cpp"
+                computeUnit.toLowerCase() == "gpu" -> "GPU_llama_cpp"
+                computeUnit.toLowerCase() == "cpu" -> "CPU_llama_cpp"
                 else -> "UNKNOWN"
             }
             onBackendSelected(backendLabel)
@@ -262,48 +310,63 @@ class GenieXInferenceEngine private constructor(
             val startTime = System.currentTimeMillis()
             var resultText: GenieXResult? = null
 
+            val templateResult = llmWrapper!!.applyChatTemplate(
+                arrayOf(com.geniex.sdk.bean.ChatMessage("user", prompt)),
+                null, // tools
+                false, // enable_thinking
+                false, // add_generation_prompt
+                true // continue_final_message
+            ).getOrThrow()
+
+            val generationConfig = GenerationConfig(
+                maxTokens = maxTokens,
+                stopWords = emptyArray(),
+                stopCount = 0,
+                samplerConfig = null,
+                imagePaths = emptyArray(),
+                imageCount = 0,
+                audioPaths = emptyArray(),
+                audioCount = 0,
+                slidingWindow = false,
+                slidingWindowNKeep = 0
+            )
+
             llmWrapper!!
-                .applyChatTemplate(
-                    arrayOf(com.geniex.sdk.bean.ChatMessage("user", prompt)),
-                    null, // tools
-                    enableThinking
+                .generateStreamFlow(
+                    templateResult.formattedText,
+                    intArrayOf(), // token_ids
+                    floatArrayOf(), // logits
+                    0, // n_past
+                    generationConfig
                 )
-                .onSuccess { templateOutput ->
-                    val config = GenerationConfig(maxTokens = maxTokens)
-                    llmWrapper!!
-                        .generateStreamFlow(templateOutput.formattedText, config)
-                        .collect { result ->
-                            when (result) {
-                                is LlmStreamResult.Token -> {
-                                    if (firstTokenTime == null) {
-                                        firstTokenTime = System.currentTimeMillis()
-                                    }
-                                    sb.append(result.text)
-                                }
-                                is LlmStreamResult.Completed -> {
-                                    val latencyMs = System.currentTimeMillis() - startTime
-                                    val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                                    val tokensPerSec = if (latencyMs > 0) {
-                                        (result.profile.generatedTokens * 1000.0 / latencyMs)
-                                    } else 0.0
-                                    resultText = GenieXResult(
-                                        text = sb.toString(),
-                                        backend = currentRuntimeId!!,
-                                        computeUnit = currentComputeUnit!!,
-                                        latencyMs = latencyMs,
-                                        ttftMs = ttftMs,
-                                        tokensPerSec = tokensPerSec,
-                                        tokensGenerated = result.profile.generatedTokens
-                                    )
-                                }
-                                is LlmStreamResult.Error -> {
-                                    resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
-                                }
+                .collect { result ->
+                    when (result) {
+                        is LlmStreamResult.Token -> {
+                            if (firstTokenTime == null) {
+                                firstTokenTime = System.currentTimeMillis()
                             }
+                            sb.append(result.text)
                         }
-                }
-                .onFailure { error ->
-                    resultText = GenieXResult.error(error.message)
+                        is LlmStreamResult.Completed -> {
+                            val latencyMs = System.currentTimeMillis() - startTime
+                            val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
+                            val tokensPerSec = if (latencyMs > 0) {
+                                (result.profile.generatedTokens * 1000.0 / latencyMs)
+                            } else 0.0
+                            resultText = GenieXResult(
+                                text = sb.toString(),
+                                backend = currentRuntimeId!!,
+                                computeUnit = currentComputeUnit!!,
+                                latencyMs = latencyMs,
+                                ttftMs = ttftMs,
+                                tokensPerSec = tokensPerSec,
+                                tokensGenerated = result.profile.generatedTokens
+                            )
+                        }
+                        is LlmStreamResult.Error -> {
+                            resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
+                        }
+                    }
                 }
 
             resultText ?: GenieXResult.error("Unexpected flow completion")
@@ -333,51 +396,75 @@ class GenieXInferenceEngine private constructor(
             contents.add(VlmContent("image", imagePath))
             contents.add(VlmContent("text", prompt))
 
-            val message = VlmChatMessage(role = "user", contents = contents)
+            val message = VlmChatMessage(
+                role = "user",
+                contents = contents,
+                toolCalls = emptyList(),
+                toolCallId = "",
+                toolName = "",
+                reasoningContent = ""
+            )
+
+            val templateResult = vlmWrapper!!
+                .applyChatTemplate(
+                    arrayOf(message),
+                    null, // tools
+                    false, // enable_thinking
+                    false // add_generation_prompt
+                )
+                .getOrThrow()
+
+            val baseConfig = GenerationConfig(
+                maxTokens = maxTokens,
+                stopWords = emptyArray(),
+                stopCount = 0,
+                samplerConfig = null,
+                imagePaths = emptyArray(),
+                imageCount = 0,
+                audioPaths = emptyArray(),
+                audioCount = 0,
+                slidingWindow = false,
+                slidingWindowNKeep = 0
+            )
+
+            val configWithMedia = vlmWrapper!!.injectMediaPathsToConfig(
+                arrayOf(message),
+                baseConfig
+            )
 
             vlmWrapper!!
-                .applyChatTemplate(arrayOf(message), null, enableThinking)
-                .onSuccess { templateOutput ->
-                    val baseConfig = GenerationConfig(maxTokens = maxTokens)
-                    val configWithMedia = vlmWrapper!!.injectMediaPathsToConfig(
-                        arrayOf(message),
-                        baseConfig
-                    )
-
-                    vlmWrapper!!
-                        .generateStreamFlow(templateOutput.formattedText, configWithMedia)
-                        .collect { result ->
-                            when (result) {
-                                is LlmStreamResult.Token -> {
-                                    if (firstTokenTime == null) {
-                                        firstTokenTime = System.currentTimeMillis()
-                                    }
-                                    sb.append(result.text)
-                                }
-                                is LlmStreamResult.Completed -> {
-                                    val latencyMs = System.currentTimeMillis() - startTime
-                                    val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                                    val tokensPerSec = if (latencyMs > 0) {
-                                        (result.profile.generatedTokens * 1000.0 / latencyMs)
-                                    } else 0.0
-                                    resultText = GenieXResult(
-                                        text = sb.toString(),
-                                        backend = currentRuntimeId!!,
-                                        computeUnit = currentComputeUnit!!,
-                                        latencyMs = latencyMs,
-                                        ttftMs = ttftMs,
-                                        tokensPerSec = tokensPerSec,
-                                        tokensGenerated = result.profile.generatedTokens
-                                    )
-                                }
-                                is LlmStreamResult.Error -> {
-                                    resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
-                                }
+                .generateStreamFlow(
+                    templateResult.formattedText,
+                    configWithMedia
+                )
+                .collect { result ->
+                    when (result) {
+                        is LlmStreamResult.Token -> {
+                            if (firstTokenTime == null) {
+                                firstTokenTime = System.currentTimeMillis()
                             }
+                            sb.append(result.text)
                         }
-                }
-                .onFailure { error ->
-                    resultText = GenieXResult.error(error.message)
+                        is LlmStreamResult.Completed -> {
+                            val latencyMs = System.currentTimeMillis() - startTime
+                            val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
+                            val tokensPerSec = if (latencyMs > 0) {
+                                (result.profile.generatedTokens * 1000.0 / latencyMs)
+                            } else 0.0
+                            resultText = GenieXResult(
+                                text = sb.toString(),
+                                backend = currentRuntimeId!!,
+                                computeUnit = currentComputeUnit!!,
+                                latencyMs = latencyMs,
+                                ttftMs = ttftMs,
+                                tokensPerSec = tokensPerSec,
+                                tokensGenerated = result.profile.generatedTokens
+                            )
+                        }
+                        is LlmStreamResult.Error -> {
+                            resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
+                        }
+                    }
                 }
 
             resultText ?: GenieXResult.error("Unexpected flow completion")
@@ -389,7 +476,12 @@ class GenieXInferenceEngine private constructor(
      */
     suspend fun isModelAvailable(modelName: String): Boolean {
         return withContext(Dispatchers.IO) {
-            ModelManagerWrapper.getPaths(modelName) != null
+            val pathsResult = ModelManagerWrapper.INSTANCE.getPaths(modelName)
+            try {
+                pathsResult.getOrNull() != null
+            } catch (e: Exception) {
+                false
+            }
         }
     }
 

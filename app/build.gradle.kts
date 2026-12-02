@@ -32,13 +32,11 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            buildConfigField("boolean", "DEBUG", "true")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            buildConfigField("boolean", "DEBUG", "false")
         }
     }
 
