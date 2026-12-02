@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.AuraHomeScreen
-import com.aetheria.aura.inference.InferenceManager
+import com.aetheria.aura.geniex.InferenceManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.rememberCoroutineScope
 
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
                 var focused by remember { mutableStateOf(false) }
                 var phase by remember { mutableStateOf(AuraMood.IDLE) }
                 var status by remember { mutableStateOf<String?>(null) }
-                var lastBackend by remember { mutableStateOf<String>("Initializing...") }
+                var lastBackend by remember { mutableStateOf<String>("Initializing GenieX...") }
 
                 fun submit() {
                     val cmd = input.trim()
@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             val result = inferenceManager.generateResponse(cmd)
                             phase = AuraMood.ACTING
-                            lastBackend = "${result.source} (${result.backend?.backendName ?: "N/A"}) in ${result.latencyMs}ms"
+                            lastBackend = "${result.source} (${result.backend ?: "N/A"} / ${result.computeUnit ?: "N/A"}) in ${result.latencyMs}ms"
                             val execResult = ActionExecutor.execute(
                                 com.aetheria.aura.actions.AuraAction.parse("{\"action\":\"open_app\",\"args\":{\"target\":\"$cmd\"}}"),
                                 pm
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                             val testBitmap = Bitmap.createBitmap(448, 448, Bitmap.Config.ARGB_8888)
                             val result = inferenceManager.analyzeScreen(testBitmap)
                             phase = AuraMood.ACTING
-                            lastBackend = "ScreenRead: ${result.backend.backendName} in ${result.latencyMs}ms"
+                            lastBackend = "ScreenRead: ${result.backend} / ${result.computeUnit} in ${result.latencyMs}ms"
                             status = result.description
                             delay(900)
                         } catch (e: Exception) {

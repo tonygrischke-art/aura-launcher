@@ -2,7 +2,7 @@ package com.aetheria.aura
 
 import android.app.Application
 import com.aetheria.aura.BuildConfig
-import com.aetheria.aura.inference.InferenceManager
+import com.aetheria.aura.geniex.InferenceManager
 import timber.log.Timber
 
 class AuraApplication : Application() {
@@ -14,7 +14,7 @@ class AuraApplication : Application() {
             Timber.plant(Timber.DebugTree())
         }
 
-        // Initialize inference manager (starts loading Qwen VL in background)
+        // Initialize inference manager (starts GenieX SDK in background)
         InferenceManager.initialize(this)
     }
 }

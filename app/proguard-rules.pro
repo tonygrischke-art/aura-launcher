@@ -5,20 +5,15 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# Keep LiteRT classes
--keep class com.google.ai.edge.litert.** { *; }
-
-# Keep QNN delegate
--keep class com.google.ai.edge.litert.qnn.** { *; }
-
-# Keep GPU delegate
--keep class com.google.ai.edge.litert.gpu.** { *; }
+# Keep GenieX SDK classes
+-keep class com.geniex.sdk.** { *; }
+-keep class com.geniex.** { *; }
 
 # Keep Timber
 -keep class timber.log.** { *; }
 
 # Keep our inference classes
--keep class com.aetheria.aura.inference.** { *; }
+-keep class com.aetheria.aura.geniex.** { *; }
 
 # Keep ViewModel
 -keep class androidx.lifecycle.ViewModel { *; }
@@ -27,8 +22,14 @@
 # Keep coroutines
 -keep class kotlinx.coroutines.** { *; }
 
+# Keep serialization
+-keep class kotlinx.serialization.** { *; }
+
 # Keep Compose
 -keep class androidx.compose.** { *; }
+
+# Keep Kotlin standard library
+-keep class kotlin.** { *; }
 
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface

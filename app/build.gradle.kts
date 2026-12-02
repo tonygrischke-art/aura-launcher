@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("kotlin-android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 val composeBomVersion: String by project
@@ -19,7 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "com.aetheria.aura"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0-aura"
@@ -51,6 +52,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE,LICENSE.txt,NOTICE,NOTICE.txt}"
+        }
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 
@@ -89,18 +93,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycleVersion")
     implementation("androidx.core:core-ktx:$coreKtxVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
 
-    // Local inference: TensorFlow Lite (LiteRT) with GPU delegate (includes QNN support on Snapdragon)
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
-    implementation("org.tensorflow:tensorflow-lite-gpu:2.16.1")
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    // GenieX Android SDK (Qualcomm AI Engine Direct + llama.cpp)
+    implementation("com.qualcomm.qti:geniex-android:0.12.0")
 
-    // Model support: FlatBuffers for TFLite model metadata
-    implementation("com.google.flatbuffers:flatbuffers-java:24.3.25")
-
-    // Image processing for Qwen VL vision input
+    // Image processing for VLM vision input
     implementation("androidx.camera:camera-core:1.4.0")
     implementation("androidx.camera:camera-view:1.4.0")
     implementation("androidx.camera:camera-camera2:1.4.0")
