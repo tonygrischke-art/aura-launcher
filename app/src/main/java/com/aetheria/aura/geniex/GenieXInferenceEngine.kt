@@ -165,8 +165,7 @@ class GenieXInferenceEngine private constructor(
     ): Boolean {
         return withContext(Dispatchers.IO) {
             // Get model paths from the manager
-            val pathsResult = ModelManagerWrapper.getPaths(modelName)
-            val paths: ModelPaths? = pathsResult.getOrNull()
+            val paths = ModelManagerWrapper.getPaths(modelName)
             if (paths == null) {
                 Timber.tag(TAG).e("Model paths not found for $modelName — download it first")
                 return@withContext false
@@ -471,8 +470,8 @@ class GenieXInferenceEngine private constructor(
      */
     suspend fun isModelAvailable(modelName: String): Boolean {
         return withContext(Dispatchers.IO) {
-            val pathsResult = ModelManagerWrapper.getPaths(modelName)
-            pathsResult.getOrNull() != null
+            val paths = ModelManagerWrapper.getPaths(modelName)
+            paths != null
         }
     }
 
