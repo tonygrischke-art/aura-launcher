@@ -149,6 +149,73 @@ class GenieXInferenceEngine private constructor(
     }
 
     /**
+     * Import a local model bundle (AI Hub .zip archive or a directory with
+     * metadata.json + *.bin shards, or a directory with *.gguf) via HubSource.LOCALFS.
+     * native localfs.rs accepts exactly these layouts. After import the model is
+     * registered in the SDK registry (filesDir/geniex) under model_name and
+     * getPaths(modelName) resolves it.
+     */
+    suspend fun importLocalModel(
+        modelName: String,
+        precision: String,
+        localPath: String,
+        displayName: String? = null,
+        isVlm: Boolean = true,
+        onProgress: ((Int) -> Unit)? = null
+    ): Boolean {
+        return withContext(Dispatchers.IO) {
+            val input = ModelPullInput(
+                model_name = modelName,
+                precision = precision,
+                hub = HubSource.LOCALFS,
+                local_path = localPath,
+                hf_token = null,
+                chipset = null,
+                display_name = displayName,
+                model_type = if (isVlm) ModelType.VLM else ModelType.LLM
+            )
+            Timber.tag(TAG).i("Importing local bundle: $localPath as $modelName/$precision")
+            val result = ModelManagerWrapper.pullFlow(input)
+            var success = false
+            result.collect { progress: ModelManagerWrapper.PullEvent ->
+                when (progress) {
+                    is ModelManagerWrapper.PullEvent.Completed -> {
+                        Timber.tag(TAG).i("Local bundle import completed: $modelName")
+                        success = true
+                    }
+                    is ModelManagerWrapper.PullEvent.Progress -> {
+                        val totalBytes = progress.files.sumOf { it.total_bytes }
+                        val doneBytes = progress.files.sumOf { it.downloaded_bytes }
+                        if (totalBytes > 0) {
+                            val pct = ((doneBytes.toDouble() / totalBytes) * 100).toInt()
+                            Timber.tag(TAG).d("Import progress: $pct%")
+                            onProgress?.invoke(pct)
+                        }
+                    }
+                    is ModelManagerWrapper.PullEvent.Error -> {
+                        Timber.tag(TAG).e("Local import failed: code=${progress.code}, message=${progress.message}")
+                    }
+                }
+            }
+            success
+        }
+    }
+
+    /**
+     * List model names registered in the SDK registry.
+     */
+    suspend fun listRegisteredModels(): List<String> {
+        return withContext(Dispatchers.IO) {
+            try {
+                ModelManagerWrapper.list()
+            } catch (e: Exception) {
+                Timber.tag(TAG).e(e, "list() failed")
+                emptyList()
+            }
+        }
+    }
+
+    /**
      * Load a downloaded model.
      * @param modelName The model name (same as used in download)
      * @param runtimeId "llama_cpp" or "qairt"
@@ -474,6 +541,20 @@ class GenieXInferenceEngine private constructor(
         return withContext(Dispatchers.IO) {
             val paths = ModelManagerWrapper.getPaths(modelName)
             paths != null
+        }
+    }
+
+    /**
+     * Look up registry paths for a model; null (never throws) when not registered.
+     */
+    suspend fun getModelPathsOrNull(modelName: String): ModelPaths? {
+        return withContext(Dispatchers.IO) {
+            try {
+                ModelManagerWrapper.getPaths(modelName)
+            } catch (e: Exception) {
+                Timber.tag(TAG).e(e, "getPaths($modelName) failed: ${e.message}")
+                null
+            }
         }
     }
 

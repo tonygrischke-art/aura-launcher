@@ -9,6 +9,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import timber.log.Timber
 
 /**
@@ -22,6 +24,15 @@ class InferenceManager private constructor(
     private var genieXEngine: GenieXInferenceEngine? = null
     private var isInitialized = false
     private var initError: String? = null
+
+    /**
+     * Model import/load progress for the UI.
+     * -1 idle | 0..100 import percent | 101 loading model into runtime |
+     * 102 model ready | 103 load failed (see getLoadError()).
+     */
+    val modelProgress = kotlinx.coroutines.flow.MutableStateFlow(-1)
+    @Volatile private var loadError: String? = null
+    fun getLoadError(): String? = loadError
 
     companion object {
         @Volatile
@@ -49,11 +60,164 @@ class InferenceManager private constructor(
                 isInitialized = true
                 initError = null
                 Timber.tag("InferenceManager").i("GenieX inference ready")
+                autoLoadIfBundlePresent()
             } catch (e: Exception) {
                 Timber.tag("InferenceManager").e(e, "Failed to initialize GenieX inference: ${e.message}")
                 isInitialized = false
                 initError = e.message ?: "Unknown initialization error"
             }
+        }
+    }
+
+    /**
+     * If a model bundle zip was staged in filesDir/incoming, import and load it
+     * automatically on startup (QNN/NPU first).
+     */
+    private fun autoLoadIfBundlePresent() {
+        val zip = bundledModelZip()
+        if (zip == null) {
+            Timber.tag("InferenceManager").i("autoLoad: no bundle zip in ${context.filesDir}/incoming")
+            return
+        }
+        if (genieXEngine?.isModelLoaded() == true) {
+            Timber.tag("InferenceManager").i("autoLoad: model already loaded, skipping")
+            return
+        }
+        modelScope.launch {
+            Timber.tag("InferenceManager").i("autoLoad: importing staged bundle ${zip.name}")
+            val meta = readBundleMetadata(zip)
+            importAndLoadModel(
+                modelName = meta?.first ?: "qwen3_vl_4b_instruct",
+                precision = meta?.second ?: "w4a16",
+                localPath = zip.absolutePath,
+                runtimeId = "qairt",
+                computeUnit = "npu",
+                isVlm = true
+            )
+        }
+    }
+
+    /**
+     * Scan filesDir/incoming for a staged *.zip model bundle.
+     */
+    fun bundledModelZip(): java.io.File? {
+        val dir = java.io.File(context.filesDir, "incoming")
+        val zips = dir.listFiles { f -> f.isFile && f.name.endsWith(".zip") }
+            ?.sortedByDescending { it.length() }
+            ?: emptyList()
+        return zips.firstOrNull()
+    }
+
+    /**
+     * Read (model_id, precision) from the bundle's metadata.json without full extraction.
+     * Returns null if the archive layout is unexpected.
+     */
+    private fun readBundleMetadata(zip: java.io.File): Pair<String, String>? {
+        return try {
+            java.util.zip.ZipInputStream(zip.inputStream().buffered(1 shl 20)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (entry.name.endsWith("metadata.json")) {
+                        val text = zis.readBytes().toString(Charsets.UTF_8)
+                        val obj = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
+                        val id = obj["model_id"]?.jsonPrimitive?.content
+                        val precRaw = obj["precision"]?.jsonPrimitive?.content // e.g. PRECISION_W4A16
+                        val prec = precRaw?.removePrefix("PRECISION_")?.lowercase()
+                        Timber.tag("InferenceManager").i("bundle metadata: model_id=$id precision=$prec")
+                        return if (id != null) Pair(id, prec ?: "w4a16") else null
+                    }
+                    entry = zis.nextEntry
+                }
+                null
+            }
+        } catch (e: Exception) {
+            Timber.tag("InferenceManager").w("metadata.json read failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Import a staged local bundle into the SDK registry and load it into a runtime.
+     * Tries VLM first, then plain LLM against the same bundle (same runtime/compute unit).
+     */
+    suspend fun importAndLoadModel(
+        modelName: String = "",
+        precision: String = "",
+        localPath: String,
+        runtimeId: String = "qairt",
+        computeUnit: String = "npu",
+        isVlm: Boolean = true
+    ): Boolean {
+        val engine = genieXEngine
+        if (engine == null) {
+            loadError = "GenieX engine not initialized"
+            modelProgress.value = 103
+            return false
+        }
+        loadError = null
+        modelProgress.value = 0
+
+        // Resolve name/precision from the bundle metadata when not provided.
+        var effectiveName = modelName
+        var effectivePrecision = precision
+        if (effectiveName.isBlank() && localPath.endsWith(".zip")) {
+            val meta = readBundleMetadata(java.io.File(localPath))
+            effectiveName = meta?.first ?: "qwen3_vl_4b_instruct"
+            effectivePrecision = meta?.second ?: "w4a16"
+            Timber.tag("InferenceManager").i("bundle metadata: name=$effectiveName precision=$effectivePrecision")
+        }
+        try {
+            val imported = engine.importLocalModel(effectiveName, effectivePrecision, localPath, isVlm = isVlm) { pct ->
+                modelProgress.value = pct.coerceIn(0, 100)
+            }
+            if (!imported) {
+                loadError = "LOCALFS import failed (see logcat for native error)"
+                modelProgress.value = 103
+                return false
+            }
+
+            // Resolve the name the registry actually registered.
+            var regName = effectiveName
+            val paths = engine.getModelPathsOrNull(regName)
+            if (paths == null) {
+                val registered = engine.listRegisteredModels()
+                Timber.tag("InferenceManager").i("registry contains: $registered")
+                regName = registered.firstOrNull { it.contains(effectiveName.substringBefore("_"), ignoreCase = true) }
+                    ?: registered.firstOrNull()
+                    ?: effectiveName
+                Timber.tag("InferenceManager").i("resolved registered name: $regName")
+            }
+
+            modelProgress.value = 101
+            Timber.tag("InferenceManager").i("Loading model '$regName' runtime=$runtimeId computeUnit=$computeUnit")
+            var loaded = try {
+                engine.loadModel(regName, runtimeId, computeUnit, isVlm = isVlm)
+            } catch (e: Exception) {
+                Timber.tag("InferenceManager").e(e, "VLM load failed: ${e.message}")
+                false
+            }
+            if (!loaded && isVlm) {
+                Timber.tag("InferenceManager").w("VLM load failed, retrying same bundle as plain LLM")
+                loaded = try {
+                    engine.loadModel(regName, runtimeId, computeUnit, isVlm = false)
+                } catch (e: Exception) {
+                    Timber.tag("InferenceManager").e(e, "LLM load failed: ${e.message}")
+                    false
+                }
+            }
+            if (!loaded) {
+                loadError = "Model load failed on $runtimeId/$computeUnit (see logcat for exact error)"
+                modelProgress.value = 103
+                return false
+            }
+            modelProgress.value = 102
+            Timber.tag("InferenceManager").i("Model loaded: $regName on $runtimeId/$computeUnit")
+            return true
+        } catch (e: Exception) {
+            Timber.tag("InferenceManager").e(e, "importAndLoadModel failed")
+            loadError = "${e.javaClass.simpleName}: ${e.message}"
+            modelProgress.value = 103
+            return false
         }
     }
 
@@ -90,7 +254,10 @@ class InferenceManager private constructor(
                         text = result.text,
                         backend = result.backend,
                         computeUnit = result.computeUnit,
-                        latencyMs = result.latencyMs
+                        latencyMs = result.latencyMs,
+                        ttftMs = result.ttftMs,
+                        tokensPerSec = result.tokensPerSec,
+                        tokensGenerated = result.tokensGenerated
                     )
                 }
                 Timber.tag("InferenceManager").w("Local inference error: ${result.text}")
@@ -98,7 +265,10 @@ class InferenceManager private constructor(
                     text = result.text,
                     backend = result.backend,
                     computeUnit = result.computeUnit,
-                    latencyMs = result.latencyMs
+                    latencyMs = result.latencyMs,
+                    ttftMs = result.ttftMs,
+                    tokensPerSec = result.tokensPerSec,
+                    tokensGenerated = result.tokensGenerated
                 )
             } catch (e: Exception) {
                 Timber.tag("InferenceManager").e(e, "Local inference failed")
@@ -151,6 +321,7 @@ class InferenceManager private constructor(
 
     fun getActiveBackend(): String? = genieXEngine?.getCurrentRuntimeId()
     fun getActiveComputeUnit(): String? = genieXEngine?.getCurrentComputeUnit()
+    fun getActiveModelId(): String? = genieXEngine?.getCurrentModelId()
     fun isLocalAvailable(): Boolean = isInitialized && genieXEngine != null && genieXEngine!!.isModelLoaded()
 
     /**
@@ -185,7 +356,10 @@ class InferenceManager private constructor(
         val text: String,
         val backend: String?,
         val computeUnit: String?,
-        val latencyMs: Long
+        val latencyMs: Long,
+        val ttftMs: Long = 0,
+        val tokensPerSec: Double = 0.0,
+        val tokensGenerated: Int = 0
     )
 
     data class ScreenAnalysis(

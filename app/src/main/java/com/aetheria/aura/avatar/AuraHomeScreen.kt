@@ -41,6 +41,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class AuraStatusAction(val label: String, val onClick: () -> Unit)
+
 @Composable
 fun AuraHomeScreen(
     mood: AuraMood,
@@ -51,6 +53,7 @@ fun AuraHomeScreen(
     onMic: () -> Unit,
     status: String?,
     modifier: Modifier = Modifier,
+    statusActions: List<AuraStatusAction> = emptyList(),
 ) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
@@ -73,6 +76,7 @@ fun AuraHomeScreen(
         AuraMood.THINKING -> AvatarState.Thinking(rotationDegrees = rotationDegrees, violetShift = violetShift)
         AuraMood.SPEAKING -> AvatarState.Speaking(mouthOpen = speakingMouthOpen, scale = 1f)
         AuraMood.ACTING -> AvatarState.Acting(pulsePhase = actingPulsePhase, scale = 1.05f)
+        AuraMood.ERROR -> AvatarState.Error(flashPhase = errorFlashPhase, dimPhase = errorDimPhase)
     }
 
     Column(
@@ -101,8 +105,25 @@ fun AuraHomeScreen(
 
         if (status != null) {
             Text(status, color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
         }
+        if (statusActions.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                statusActions.forEach { action ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(AuraColors.Cyan.copy(alpha = 0.14f))
+                            .border(1.dp, AuraColors.Cyan.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .clickable { action.onClick() }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(action.label, color = AuraColors.Cyan, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
 
         Row(
             Modifier
