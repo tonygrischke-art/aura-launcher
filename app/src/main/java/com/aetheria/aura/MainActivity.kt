@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,9 +41,7 @@ class MainActivity : ComponentActivity() {
                 var lastBackend by remember { mutableStateOf<String>("Initializing GenieX...") }
 
                 // Check initialization status periodically
-                val initStatus by remember {
-                    mutableStateOf<String>("Initializing GenieX...")
-                }
+                var initStatus by remember { mutableStateOf<String>("Initializing GenieX...") }
                 LaunchedEffect(Unit) {
                     while (true) {
                         delay(500)

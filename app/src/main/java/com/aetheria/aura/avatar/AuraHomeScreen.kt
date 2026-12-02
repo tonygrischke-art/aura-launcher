@@ -58,13 +58,13 @@ fun AuraHomeScreen(
     val date = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
     // Orb animation state
-    val breathPhase by rememberNeutralAnimation()
-    val ripplePhase by rememberListeningAnimation()
-    val rotationDegrees by rememberThinkingAnimation()
-    val violetShift by rememberThinkingVioletShift()
-    val speakingMouthOpen by rememberSpeakingAnimation(targetMouthOpen = if (mood == AuraMood.SPEAKING) 1f else 0f)
-    val actingPulsePhase by rememberActingAnimation()
-    val (errorFlashPhase, errorDimPhase) by rememberErrorAnimation()
+    val breathPhase = rememberNeutralAnimation()
+    val ripplePhase = rememberListeningAnimation()
+    val rotationDegrees = rememberThinkingAnimation()
+    val violetShift = rememberThinkingVioletShift()
+    val speakingMouthOpen = rememberSpeakingAnimation(targetMouthOpen = if (mood == AuraMood.SPEAKING) 1f else 0f)
+    val actingPulsePhase = rememberActingAnimation()
+    val (errorFlashPhase, errorDimPhase) = rememberErrorAnimation()
 
     // Map AuraMood to AvatarState
     val avatarState = when (mood) {
