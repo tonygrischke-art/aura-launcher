@@ -123,7 +123,7 @@ class GenieXInferenceEngine private constructor(
                 model_type = ModelType.VLM // We default to VLM since we want vision capability
             )
 
-            val result = ModelManagerWrapper.INSTANCE.pullFlow(input)
+            val result = ModelManagerWrapper.pullFlow(input)
             var success = false
             result.collect { progress: ModelManagerWrapper.PullEvent ->
                 when (progress) {
@@ -165,7 +165,7 @@ class GenieXInferenceEngine private constructor(
     ): Boolean {
         return withContext(Dispatchers.IO) {
             // Get model paths from the manager
-            val pathsResult = ModelManagerWrapper.INSTANCE.getPaths(modelName)
+            val pathsResult = ModelManagerWrapper.getPaths(modelName)
             val paths: ModelPaths? = try {
                 pathsResult.getOrNull()
             } catch (e: Exception) {
@@ -477,7 +477,7 @@ class GenieXInferenceEngine private constructor(
      */
     suspend fun isModelAvailable(modelName: String): Boolean {
         return withContext(Dispatchers.IO) {
-            val pathsResult = ModelManagerWrapper.INSTANCE.getPaths(modelName)
+            val pathsResult = ModelManagerWrapper.getPaths(modelName)
             try {
                 pathsResult.getOrNull() != null
             } catch (e: Exception) {
