@@ -25,6 +25,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-aura"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfig = true
     }
 
     buildTypes {

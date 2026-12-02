@@ -15,6 +15,7 @@ import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.ModelPaths
 import com.geniex.sdk.bean.ModelPullInput
+import com.geniex.sdk.bean.ModelPullProgress
 import com.geniex.sdk.bean.VlmChatMessage
 import com.geniex.sdk.bean.VlmContent
 import com.geniex.sdk.bean.VlmCreateInput
@@ -123,16 +124,17 @@ class GenieXInferenceEngine private constructor(
             var success = false
             result.collect { progress ->
                 when (progress) {
-                    is com.geniex.sdk.bean.ModelPullProgress.Completed -> {
+                    is ModelPullProgress.Completed -> {
                         Timber.tag(TAG).i("Model downloaded: ${progress.modelName}")
                         success = true
                     }
-                    is com.geniex.sdk.bean.ModelPullProgress.Progress -> {
+                    is ModelPullProgress.Progress -> {
                         Timber.tag(TAG).d("Download progress: ${progress.fraction * 100}%")
                     }
-                    is com.geniex.sdk.bean.ModelPullProgress.Error -> {
+                    is ModelPullProgress.Error -> {
                         Timber.tag(TAG).e(progress.throwable, "Download failed")
                     }
+                    else -> Timber.tag(TAG).d("Unhandled progress type: ${progress::class.simpleName}")
                 }
             }
             success
@@ -258,6 +260,7 @@ class GenieXInferenceEngine private constructor(
             val sb = StringBuilder()
             var firstTokenTime: Long? = null
             val startTime = System.currentTimeMillis()
+            var resultText: GenieXResult? = null
 
             llmWrapper!!
                 .applyChatTemplate(
@@ -283,7 +286,7 @@ class GenieXInferenceEngine private constructor(
                                     val tokensPerSec = if (latencyMs > 0) {
                                         (result.profile.generatedTokens * 1000.0 / latencyMs)
                                     } else 0.0
-                                    return@withContext GenieXResult(
+                                    resultText = GenieXResult(
                                         text = sb.toString(),
                                         backend = currentRuntimeId!!,
                                         computeUnit = currentComputeUnit!!,
@@ -294,16 +297,16 @@ class GenieXInferenceEngine private constructor(
                                     )
                                 }
                                 is LlmStreamResult.Error -> {
-                                    return@withContext GenieXResult.error(result.throwable.message ?: "Generation error")
+                                    resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
                                 }
                             }
                         }
                 }
                 .onFailure { error ->
-                    return@withContext GenieXResult.error(error.message)
+                    resultText = GenieXResult.error(error.message)
                 }
-            // This shouldn't be reached
-            GenieXResult.error("Unexpected flow completion")
+
+            resultText ?: GenieXResult.error("Unexpected flow completion")
         }
     }
 
@@ -324,6 +327,7 @@ class GenieXInferenceEngine private constructor(
             val sb = StringBuilder()
             var firstTokenTime: Long? = null
             val startTime = System.currentTimeMillis()
+            var resultText: GenieXResult? = null
 
             val contents = mutableListOf<VlmContent>()
             contents.add(VlmContent("image", imagePath))
@@ -356,7 +360,7 @@ class GenieXInferenceEngine private constructor(
                                     val tokensPerSec = if (latencyMs > 0) {
                                         (result.profile.generatedTokens * 1000.0 / latencyMs)
                                     } else 0.0
-                                    return@withContext GenieXResult(
+                                    resultText = GenieXResult(
                                         text = sb.toString(),
                                         backend = currentRuntimeId!!,
                                         computeUnit = currentComputeUnit!!,
@@ -367,15 +371,16 @@ class GenieXInferenceEngine private constructor(
                                     )
                                 }
                                 is LlmStreamResult.Error -> {
-                                    return@withContext GenieXResult.error(result.throwable.message ?: "Generation error")
+                                    resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
                                 }
                             }
                         }
                 }
                 .onFailure { error ->
-                    return@withContext GenieXResult.error(error.message)
+                    resultText = GenieXResult.error(error.message)
                 }
-            GenieXResult.error("Unexpected flow completion")
+
+            resultText ?: GenieXResult.error("Unexpected flow completion")
         }
     }
 

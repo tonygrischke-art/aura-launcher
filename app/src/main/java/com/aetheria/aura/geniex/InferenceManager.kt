@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.cancel
 import timber.log.Timber
 
 /**
@@ -142,8 +143,8 @@ class InferenceManager private constructor(
             .map { it.trim() }
     }
 
-    fun getActiveBackend(): String? = genieXEngine?.currentRuntimeId
-    fun getActiveComputeUnit(): String? = genieXEngine?.currentComputeUnit
+    fun getActiveBackend(): String? = genieXEngine?.getCurrentRuntimeId()
+    fun getActiveComputeUnit(): String? = genieXEngine?.getCurrentComputeUnit()
     fun isLocalAvailable(): Boolean = isInitialized && genieXEngine != null && genieXEngine!!.isModelLoaded()
 
     /**
