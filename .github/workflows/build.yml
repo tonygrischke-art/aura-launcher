@@ -30,10 +30,12 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          api-level: 36
-          ndk-version: r27c
-          build-tools-version: 35.0.0
-          cmake-version: 3.22.1
+          cmdline-tools-version: latest
+          accept-android-sdk-licenses: true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
 
       - name: Build debug APK (auto-signed with debug keystore)
         run: |
