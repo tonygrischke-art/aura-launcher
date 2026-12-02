@@ -2,10 +2,13 @@ package com.aetheria.aura.inference
 
 import android.app.Application
 import android.content.Context
+import com.aetheria.aura.actions.AuraAction
+import com.aetheria.aura.net.HermesClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
@@ -40,7 +43,7 @@ class InferenceManager private constructor(
                 Timber.tag("InferenceManager").i("Initializing local Qwen VL inference...")
                 qwenVL = QwenVLInference.initialize(context)
                 isInitialized = true
-                Timber.tag("InferenceManager").i("Local inference ready with backend: ${qwenVL?.activeBackend.name}")
+                Timber.tag("InferenceManager").i("Local inference ready with backend: ${qwenVL?.activeBackend.backendName}")
             } catch (e: Exception) {
                 Timber.tag("InferenceManager").e(e, "Failed to initialize local inference, will use remote fallback")
                 isInitialized = false
@@ -87,7 +90,7 @@ class InferenceManager private constructor(
             val hermesResult = HermesClient.send(prompt)
             InferenceResult(
                 text = when (hermesResult) {
-                    is com.aetheria.aura.actions.AuraAction.OpenApp -> "Opening ${hermesResult.target}"
+                    is AuraAction.OpenApp -> "Opening ${hermesResult.target}"
                     else -> "Hermes: ${hermesResult}"
                 },
                 source = InferenceSource.REMOTE_HERMES,
@@ -107,7 +110,7 @@ class InferenceManager private constructor(
         throw IllegalStateException("Local inference not initialized")
     }
 
-    fun getActiveBackend(): LocalInferenceEngine.Backend? = qwenVL?.activeBackend
+    fun getActiveBackend(): LocalInferenceEngine.Backend? = qwenVL?.getActiveBackend()
 
     fun isLocalAvailable(): Boolean = isInitialized && qwenVL != null
 

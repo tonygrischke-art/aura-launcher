@@ -1,35 +1,30 @@
 package com.aetheria.aura
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.lifecycle.viewmodel.ViewModel
-import androidx.lifecycle.viewmodel.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.inference.InferenceManager
-import com.aetheria.aura.net.HermesClient
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 
 class MainActivity : ComponentActivity() {
 
-    private val inferenceManager: InferenceManager by viewModels()
-    private val scope = rememberCoroutineScope()
+    private val inferenceManager by lazy { InferenceManager.getInstance(this) }
+    private val scope = CoroutineScope(Dispatchers.Main + Job())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +47,7 @@ class MainActivity : ComponentActivity() {
                         try {
                             val result = inferenceManager.generateResponse(cmd)
                             phase = AuraMood.ACTING
-                            lastBackend = "${result.source} (${result.backend?.name ?: "N/A"}) in ${result.latencyMs}ms"
+                            lastBackend = "${result.source} (${result.backend?.backendName ?: "N/A"}) in ${result.latencyMs}ms"
                             val execResult = ActionExecutor.execute(
                                 com.aetheria.aura.actions.AuraAction.parse("{\"action\":\"open_app\",\"args\":{\"target\":\"$cmd\"}}"),
                                 pm
@@ -75,7 +70,7 @@ class MainActivity : ComponentActivity() {
                             val testBitmap = Bitmap.createBitmap(448, 448, Bitmap.Config.ARGB_8888)
                             val result = inferenceManager.analyzeScreen(testBitmap)
                             phase = AuraMood.ACTING
-                            lastBackend = "ScreenRead: ${result.backend.name} in ${result.latencyMs}ms"
+                            lastBackend = "ScreenRead: ${result.backend.backendName} in ${result.latencyMs}ms"
                             status = result.description
                             delay(900)
                         } catch (e: Exception) {
@@ -98,6 +93,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        scope.cancel()
     }
 }
 

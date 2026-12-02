@@ -1,11 +1,10 @@
 package com.aetheria.aura.inference
 
 import android.content.Context
-import android.util.Log
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.GpuDelegate
-import org.tensorflow.lite.gpu.GpuDelegateFactory
 import timber.log.Timber
+import java.io.File
 
 /**
  * Local inference engine with Qualcomm QNN NPU (via TFLite GPU delegate) → GPU → CPU fallback.
@@ -21,7 +20,7 @@ class LocalInferenceEngine private constructor(
     companion object {
         private const val TAG = "LocalInferenceEngine"
 
-        enum class Backend(val priority: Int, val name: String) {
+        enum class Backend(val priority: Int, val backendName: String) {
             QNN_NPU(3, "QNN_NPU"),
             GPU_OPENCL(2, "GPU_OPENCL"),
             CPU(1, "CPU")
@@ -43,10 +42,10 @@ class LocalInferenceEngine private constructor(
                 var lastError: Exception? = null
 
                 for (backend in backends) {
-                    Timber.tag(TAG).i("Attempting to initialize with backend: ${backend.name}")
+                    Timber.tag(TAG).i("Attempting to initialize with backend: ${backend.backendName}")
                     try {
                         val engine = tryCreateEngine(context, modelPath, backend)
-                        Timber.tag(TAG).i("Successfully initialized with backend: ${backend.name}")
+                        Timber.tag(TAG).i("Successfully initialized with backend: ${backend.backendName}")
                         INSTANCE = engine
                         return@withContext engine
                     } catch (e: Exception) {
@@ -70,14 +69,7 @@ class LocalInferenceEngine private constructor(
                         // On Snapdragon, TFLite GPU delegate uses QNN/HTP backend automatically
                         // when the QNN delegate library is present in the system
                         try {
-                            val gpuDelegate = GpuDelegateFactory.createGpuDelegate(
-                                GpuDelegateFactory.Options().apply {
-                                    setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED)
-                                    setInferencePriority1(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
-                                    setInferencePriority2(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
-                                    setInferencePriority3(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
-                                }
-                            )
+                            val gpuDelegate = GpuDelegate()
                             addDelegate(gpuDelegate)
                             Timber.tag(TAG).i("Created GPU delegate (will use QNN/HTP on Snapdragon)")
                         } catch (e: Exception) {
@@ -87,11 +79,7 @@ class LocalInferenceEngine private constructor(
                     }
                     Backend.GPU_OPENCL -> {
                         // Explicit GPU delegate via OpenCL
-                        val gpuDelegate = GpuDelegateFactory.createGpuDelegate(
-                            GpuDelegateFactory.Options().apply {
-                                setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED)
-                            }
-                        )
+                        val gpuDelegate = GpuDelegate()
                         addDelegate(gpuDelegate)
                     }
                     Backend.CPU -> {
@@ -101,7 +89,8 @@ class LocalInferenceEngine private constructor(
                 }
             }
 
-            val interpreter = Interpreter(modelPath, options)
+            val modelFile = File(modelPath)
+            val interpreter = Interpreter(modelFile, options)
             return LocalInferenceEngine(context, modelPath, backend, interpreter)
         }
 
@@ -135,7 +124,10 @@ class LocalInferenceEngine private constructor(
      */
     suspend fun runInferenceMulti(inputs: Array<Any>, outputs: Array<Any>) {
         return withContext(kotlinx.coroutines.Dispatchers.IO) {
-            interpreter.runForMultipleInputsOutputs(inputs, outputs)
+            // Convert to Map format expected by TFLite
+            val inputMap = inputs.withIndex().associate { (index, value) -> index to value }
+            val outputMap = outputs.withIndex().associate { (index, value) -> index to value }
+            interpreter.runForMultipleInputsOutputs(inputMap, outputMap)
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.aetheria.aura
 
 import android.app.Application
+import com.aetheria.aura.BuildConfig
 import com.aetheria.aura.inference.InferenceManager
 import timber.log.Timber
 

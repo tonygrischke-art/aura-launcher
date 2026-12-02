@@ -51,7 +51,7 @@ class QwenVLInference private constructor(
 
                 val instance = QwenVLInference(engine, tokenizer, imageProcessor)
                 INSTANCE = instance
-                Timber.tag(TAG).i("Qwen VL initialized with backend: ${engine.activeBackend.name}")
+                Timber.tag(TAG).i("Qwen VL initialized with backend: ${engine.activeBackend.backendName}")
                 instance
             }
         }
@@ -129,7 +129,7 @@ class QwenVLInference private constructor(
             val latencyMs = System.currentTimeMillis() - startTime
 
             InferenceResult(
-                text = "[Qwen VL] Model inference not yet implemented. Backend: ${backend.name}, Latency: ${latencyMs}ms. " +
+                text = "[Qwen VL] Model inference not yet implemented. Backend: ${backend.backendName}, Latency: ${latencyMs}ms. " +
                        "Prompt: $prompt. Image: ${if (image != null) "provided" else "none"}. " +
                        "Input shape: ${engine.inputShape}, Output shape: ${engine.outputShape}",
                 backend = backend,
@@ -158,7 +158,7 @@ class QwenVLInference private constructor(
             val backend = engine.activeBackend
             val latencyMs = System.currentTimeMillis() - startTime
             ScreenAnalysis(
-                description = "[Screen Analysis] Not yet implemented. Backend: ${backend.name}",
+                description = "[Screen Analysis] Not yet implemented. Backend: ${backend.backendName}",
                 actionableElements = emptyList(),
                 backend = backend,
                 latencyMs = latencyMs
