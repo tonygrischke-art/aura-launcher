@@ -25,7 +25,6 @@ android {
         versionCode = 1
         versionName = "0.1.0-aura"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfig = true
     }
 
     buildTypes {
@@ -33,11 +32,13 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
+            buildConfigField("boolean", "DEBUG", "true")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("boolean", "DEBUG", "false")
         }
     }
 
