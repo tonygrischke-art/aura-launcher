@@ -2,7 +2,7 @@ name: Build and Release Debug APK
 
 on:
   push:
-    branches: [main, feat/snapdragon-qnn-port]
+    branches: [main, feat/snapdragon-qnn-port, feat/geniex]
 
 permissions:
   contents: write
