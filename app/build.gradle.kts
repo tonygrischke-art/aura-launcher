@@ -53,6 +53,14 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE,LICENSE.txt,NOTICE,NOTICE.txt}"
         }
     }
+
+    // Only arm64-v8a for Snapdragon 8 Elite
+    defaultConfig {
+        ndk {
+            abiFilters.clear()
+            abiFilters += "arm64-v8a"
+        }
+    }
 }
 
 kotlin {
@@ -78,10 +86,27 @@ dependencies {
     implementation("androidx.activity:activity-compose:$activityComposeVersion")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycleVersion")
     implementation("androidx.core:core-ktx:$coreKtxVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
+
+    // Local inference: LiteRT (TensorFlow Lite) with QNN delegate
+    implementation("com.google.ai.edge.litert:litert:0.4.0")
+    implementation("com.google.ai.edge.litert:litert-gpu:0.4.0")
+    implementation("com.google.ai.edge.litert:litert-qnn:0.4.0")
+
+    // Model support: FlatBuffers for TFLite model metadata
+    implementation("com.google.flatbuffers:flatbuffers-java:24.3.25")
+
+    // Image processing for Qwen VL vision input
+    implementation("androidx.camera:camera-core:1.4.0")
+    implementation("androidx.camera:camera-view:1.4.0")
+    implementation("androidx.camera:camera-camera2:1.4.0")
+
+    // Logging
+    implementation("com.jakewharton.timber:timber:5.0.1")
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")
