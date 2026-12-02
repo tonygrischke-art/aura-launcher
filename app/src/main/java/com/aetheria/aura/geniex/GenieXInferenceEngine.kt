@@ -125,7 +125,7 @@ class GenieXInferenceEngine private constructor(
 
             val result = ModelManagerWrapper.INSTANCE.pullFlow(input)
             var success = false
-            result.collect { progress ->
+            result.collect { progress: ModelManagerWrapper.PullEvent ->
                 when (progress) {
                     is ModelManagerWrapper.PullEvent.Completed -> {
                         Timber.tag(TAG).i("Model downloaded: $modelName")
@@ -184,7 +184,7 @@ class GenieXInferenceEngine private constructor(
             val isQairt = resolvedRuntimeId == "qairt"
 
             // Map computeUnit string to ComputeUnitValue enum
-            val computeUnitValue = when (computeUnit.toLowerCase()) {
+            val computeUnitValue = when (computeUnit.lowercase()) {
                 "npu", "htp0" -> ComputeUnitValue.NPU
                 "gpu" -> ComputeUnitValue.GPU
                 "cpu" -> ComputeUnitValue.CPU
@@ -279,11 +279,12 @@ class GenieXInferenceEngine private constructor(
             currentComputeUnit = computeUnit
 
             // Report active backend
+            val cu = computeUnit.lowercase()
             val backendLabel = when {
                 isQairt -> "NPU_QAIRT"
-                computeUnit.toLowerCase() == "npu" || computeUnit.toLowerCase() == "htp0" -> "NPU_llama_cpp"
-                computeUnit.toLowerCase() == "gpu" -> "GPU_llama_cpp"
-                computeUnit.toLowerCase() == "cpu" -> "CPU_llama_cpp"
+                cu == "npu" || cu == "htp0" -> "NPU_llama_cpp"
+                cu == "gpu" -> "GPU_llama_cpp"
+                cu == "cpu" -> "CPU_llama_cpp"
                 else -> "UNKNOWN"
             }
             onBackendSelected(backendLabel)
@@ -360,7 +361,7 @@ class GenieXInferenceEngine private constructor(
                                 latencyMs = latencyMs,
                                 ttftMs = ttftMs,
                                 tokensPerSec = tokensPerSec,
-                                tokensGenerated = result.profile.generatedTokens
+                                tokensGenerated = result.profile.generatedTokens.toInt()
                             )
                         }
                         is LlmStreamResult.Error -> {
@@ -458,7 +459,7 @@ class GenieXInferenceEngine private constructor(
                                 latencyMs = latencyMs,
                                 ttftMs = ttftMs,
                                 tokensPerSec = tokensPerSec,
-                                tokensGenerated = result.profile.generatedTokens
+                                tokensGenerated = result.profile.generatedTokens.toInt()
                             )
                         }
                         is LlmStreamResult.Error -> {
