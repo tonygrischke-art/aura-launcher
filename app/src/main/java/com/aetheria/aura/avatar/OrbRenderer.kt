@@ -79,6 +79,9 @@ fun OrbRenderer(
             is AvatarState.Speaking -> drawSpeaking(
                 centerX, centerY, baseRadius, state.mouthOpen, state.scale
             )
+            is AvatarState.Acting -> drawActing(
+                centerX, centerY, baseRadius, state.pulsePhase, state.scale
+            )
             is AvatarState.Error -> drawError(
                 centerX, centerY, baseRadius, state.flashPhase, state.dimPhase, state.scale
             )
@@ -575,4 +578,80 @@ fun rememberConfirmAnimation(): Pair<Float, Float> {
     }
 
     return Pair(bloomPhase, sparklePhase)
+}
+
+private fun DrawScope.drawActing(
+    centerX: Float,
+    centerY: Float,
+    baseRadius: Float,
+    pulsePhase: Float,
+    scale: Float
+) {
+    val PI_F = PI.toFloat()
+    val animatedRadius = baseRadius * scale
+    val pulseAlpha = 0.5f + 0.3f * sin(pulsePhase * 2f * PI_F)
+
+    // Outer glow pulsing
+    val outerRadius = animatedRadius + 48f
+    val outerBrush = Brush.radialGradient(
+        colors = listOf(
+            Color(0xFF00E5FF).copy(alpha = pulseAlpha * 0.6f),
+            Color(0xFF00E5FF).copy(alpha = 0f)
+        ),
+        center = Offset(centerX, centerY),
+        radius = outerRadius
+    )
+    drawCircle(outerBrush, radius = outerRadius, center = Offset(centerX, centerY))
+
+    // Inner glow
+    val innerRadius = animatedRadius + 12f
+    val innerBrush = Brush.radialGradient(
+        colors = listOf(
+            Color(0xFF00E5FF).copy(alpha = pulseAlpha * 0.95f),
+            Color(0xFF00E5FF).copy(alpha = 0f)
+        ),
+        center = Offset(centerX, centerY),
+        radius = innerRadius
+    )
+    drawCircle(innerBrush, radius = innerRadius, center = Offset(centerX, centerY))
+
+    // Core orb
+    val coreBrush = Brush.radialGradient(
+        colors = listOf(
+            Color(0xFF00E5FF),
+            Color(0xFF8B5CF6)
+        ),
+        center = Offset(centerX, centerY),
+        radius = animatedRadius
+    )
+    drawCircle(coreBrush, radius = animatedRadius, center = Offset(centerX, centerY))
+
+    // Pulse ring
+    val pulseRadius = animatedRadius + (pulsePhase * 40f)
+    val pulseRingAlpha = (1f - pulsePhase) * 0.7f
+    if (pulseRingAlpha > 0) {
+        val pulseBrush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF00E5FF).copy(alpha = pulseRingAlpha),
+                Color(0xFF00E5FF).copy(alpha = 0f)
+            ),
+            center = Offset(centerX, centerY),
+            radius = pulseRadius
+        )
+        drawCircle(pulseBrush, radius = pulseRadius, center = Offset(centerX, centerY))
+    }
+}
+
+@Composable
+fun rememberActingAnimation(): Float {
+    val infiniteTransition = rememberInfiniteTransition(label = "acting")
+    return infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = Easing { it }),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse"
+    ).value
 }

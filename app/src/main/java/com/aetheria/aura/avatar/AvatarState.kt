@@ -20,6 +20,11 @@ sealed interface AvatarState {
         val scale: Float = 1f
     ) : AvatarState
 
+    data class Acting(
+        val pulsePhase: Float = 0f,
+        val scale: Float = 1.05f
+    ) : AvatarState
+
     data class Error(
         val flashPhase: Float = 0f,
         val dimPhase: Float = 0f,

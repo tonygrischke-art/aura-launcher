@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import com.aetheria.aura.actions.ActionExecutor
+import com.aetheria.aura.actions.AuraAction
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.geniex.InferenceManager
@@ -38,6 +39,23 @@ class MainActivity : ComponentActivity() {
                 var status by remember { mutableStateOf<String?>(null) }
                 var lastBackend by remember { mutableStateOf<String>("Initializing GenieX...") }
 
+                // Check initialization status periodically
+                val initStatus by remember {
+                    mutableStateOf<String>("Initializing GenieX...")
+                }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(500)
+                        if (inferenceManager.isInitFailed()) {
+                            initStatus = "Init failed: ${inferenceManager.getInitError() ?: "unknown"}"
+                        } else if (inferenceManager.isLocalAvailable()) {
+                            val backend = inferenceManager.getActiveBackend() ?: "N/A"
+                            val computeUnit = inferenceManager.getActiveComputeUnit() ?: "N/A"
+                            initStatus = "Ready: $backend / $computeUnit"
+                        }
+                    }
+                }
+
                 fun submit() {
                     val cmd = input.trim()
                     if (cmd.isEmpty()) return
@@ -48,12 +66,15 @@ class MainActivity : ComponentActivity() {
                         try {
                             val result = inferenceManager.generateResponse(cmd)
                             phase = AuraMood.ACTING
-                            lastBackend = "${result.source} (${result.backend ?: "N/A"} / ${result.computeUnit ?: "N/A"}) in ${result.latencyMs}ms"
+                            val backendInfo = result.backend ?: "N/A"
+                            val computeInfo = result.computeUnit ?: "N/A"
+                            lastBackend = "$backendInfo / $computeInfo in ${result.latencyMs}ms"
                             val execResult = ActionExecutor.execute(
-                                com.aetheria.aura.actions.AuraAction.parse("{\"action\":\"open_app\",\"args\":{\"target\":\"$cmd\"}}"),
+                                AuraAction.parse("{\"action\":\"open_app\",\"args\":{\"target\":\"$cmd\"}}"),
                                 pm
                             )
                             delay(900)
+                            // Handle Unknown action - show raw text
                             status = result.text
                         } catch (e: Exception) {
                             status = "Error: ${e.message}"
@@ -67,7 +88,6 @@ class MainActivity : ComponentActivity() {
                     scope.launch {
                         phase = AuraMood.THINKING
                         try {
-                            // Create a test bitmap (in real use, capture screen via MediaProjection)
                             val testBitmap = Bitmap.createBitmap(448, 448, Bitmap.Config.ARGB_8888)
                             val result = inferenceManager.analyzeScreen(testBitmap)
                             phase = AuraMood.ACTING
@@ -89,8 +109,8 @@ class MainActivity : ComponentActivity() {
                     onInputChange = { input = it },
                     onSubmit = { submit() },
                     onFocusChange = { focused = it },
-                    onMic = { testScreenRead() }, // Mic button triggers screen read test
-                    status = "${status ?: ""}\nBackend: $lastBackend"
+                    onMic = { testScreenRead() },
+                    status = "${status ?: ""}\n$initStatus"
                 )
             }
         }

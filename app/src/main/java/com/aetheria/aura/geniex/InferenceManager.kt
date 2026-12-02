@@ -3,7 +3,6 @@ package com.aetheria.aura.geniex
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
-import com.aetheria.aura.net.HermesClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,8 +12,8 @@ import kotlinx.coroutines.cancel
 import timber.log.Timber
 
 /**
- * Manages the local inference lifecycle and provides a unified interface
- * for both local GenieX and remote Hermes (NIM) fallback.
+ * Manages the local inference lifecycle using GenieX (Qualcomm AI Engine Direct + llama.cpp).
+ * No remote Hermes fallback - purely on-device.
  */
 class InferenceManager private constructor(
     private val context: Context
@@ -22,6 +21,7 @@ class InferenceManager private constructor(
     private val modelScope = CoroutineScope(Dispatchers.IO + Job())
     private var genieXEngine: GenieXInferenceEngine? = null
     private var isInitialized = false
+    private var initError: String? = null
 
     companion object {
         @Volatile
@@ -41,15 +41,18 @@ class InferenceManager private constructor(
     private fun initialize() {
         modelScope.launch {
             try {
+                Timber.tag("InferenceManager").i("InferenceManager.initialize() entry")
                 Timber.tag("InferenceManager").i("Initializing GenieX inference...")
                 genieXEngine = GenieXInferenceEngine.initialize(context, modelScope) { backend ->
                     Timber.tag("InferenceManager").i("Active backend: $backend")
                 }
                 isInitialized = true
+                initError = null
                 Timber.tag("InferenceManager").i("GenieX inference ready")
             } catch (e: Exception) {
-                Timber.tag("InferenceManager").e(e, "Failed to initialize GenieX inference, will use remote fallback")
+                Timber.tag("InferenceManager").e(e, "Failed to initialize GenieX inference: ${e.message}")
                 isInitialized = false
+                initError = e.message ?: "Unknown initialization error"
             }
         }
     }
@@ -62,20 +65,21 @@ class InferenceManager private constructor(
         return isInitialized
     }
 
+    fun getInitError(): String? = initError
+    fun isInitFailed(): Boolean = initError != null
+
     /**
-     * Generate response using local GenieX (primary) with Hermes fallback.
-     * For now, uses text-only LLM. VLM requires model download first.
+     * Generate response using local GenieX only.
      */
     suspend fun generateResponse(
         prompt: String,
         image: Bitmap? = null
     ): InferenceResult {
-        // Try local first
+        // Try local only - no remote fallback
         if (isInitialized && genieXEngine != null && genieXEngine!!.isModelLoaded()) {
             try {
                 Timber.tag("InferenceManager").i("Running local GenieX inference...")
                 val result = if (image != null && genieXEngine!!.isVlmLoaded()) {
-                    // Save bitmap to temp file for VLM
                     val tempFile = saveBitmapToTempFile(image)
                     genieXEngine!!.generateWithImage(tempFile.absolutePath, prompt)
                 } else {
@@ -84,32 +88,35 @@ class InferenceManager private constructor(
                 if (!result.isError) {
                     return InferenceResult(
                         text = result.text,
-                        source = InferenceSource.LOCAL_GENIEX,
                         backend = result.backend,
                         computeUnit = result.computeUnit,
                         latencyMs = result.latencyMs
                     )
                 }
                 Timber.tag("InferenceManager").w("Local inference error: ${result.text}")
+                return InferenceResult(
+                    text = result.text,
+                    backend = result.backend,
+                    computeUnit = result.computeUnit,
+                    latencyMs = result.latencyMs
+                )
             } catch (e: Exception) {
-                Timber.tag("InferenceManager").w(e, "Local inference failed, falling back to Hermes")
+                Timber.tag("InferenceManager").e(e, "Local inference failed")
+                return InferenceResult(
+                    text = "Error: ${e.message}",
+                    backend = null,
+                    computeUnit = null,
+                    latencyMs = 0
+                )
             }
         }
-
-        // Fallback to remote Hermes
-        return withContext(Dispatchers.IO) {
-            val hermesResult = HermesClient.send(prompt)
-            InferenceResult(
-                text = when (hermesResult) {
-                    is com.aetheria.aura.actions.AuraAction.OpenApp -> "Opening ${hermesResult.target}"
-                    else -> "Hermes: ${hermesResult}"
-                },
-                source = InferenceSource.REMOTE_HERMES,
-                backend = null,
-                computeUnit = null,
-                latencyMs = 0
-            )
-        }
+        // Model not loaded yet - return clear error
+        return InferenceResult(
+            text = "Model not loaded. Please download and load a model first.",
+            backend = null,
+            computeUnit = null,
+            latencyMs = 0
+        )
     }
 
     /**
@@ -137,7 +144,6 @@ class InferenceManager private constructor(
     }
 
     private fun extractActionableElements(text: String): List<String> {
-        // Simple extraction - in real implementation, parse structured output
         return text.lines()
             .filter { it.contains("button") || it.contains("field") || it.contains("icon") || it.contains("tap") }
             .map { it.trim() }
@@ -175,11 +181,8 @@ class InferenceManager private constructor(
         isInitialized = false
     }
 
-    enum class InferenceSource { LOCAL_GENIEX, REMOTE_HERMES }
-
     data class InferenceResult(
         val text: String,
-        val source: InferenceSource,
         val backend: String?,
         val computeUnit: String?,
         val latencyMs: Long

@@ -165,11 +165,13 @@ class GenieXInferenceEngine private constructor(
     ): Boolean {
         return withContext(Dispatchers.IO) {
             // Get model paths from the manager
+            Timber.tag(TAG).d("loadModel: looking up paths for $modelName")
             val paths = ModelManagerWrapper.getPaths(modelName)
             if (paths == null) {
                 Timber.tag(TAG).e("Model paths not found for $modelName — download it first")
                 return@withContext false
             }
+            Timber.tag(TAG).i("Model paths found: model_path=${paths.model_path}, mmproj_path=${paths.mmproj_path}, runtime_id=${paths.runtime_id}")
 
             // Use manifest runtime_id if available, otherwise use provided one
             val resolvedRuntimeId = paths.runtime_id.ifEmpty { runtimeId }

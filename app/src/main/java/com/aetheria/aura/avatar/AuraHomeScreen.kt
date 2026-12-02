@@ -1,5 +1,13 @@
 package com.aetheria.aura.avatar
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +57,24 @@ fun AuraHomeScreen(
     val clock = remember(now) { SimpleDateFormat("h:mm", Locale.getDefault()).format(now) }
     val date = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
+    // Orb animation state
+    val breathPhase by rememberNeutralAnimation()
+    val ripplePhase by rememberListeningAnimation()
+    val rotationDegrees by rememberThinkingAnimation()
+    val violetShift by rememberThinkingVioletShift()
+    val speakingMouthOpen by rememberSpeakingAnimation(targetMouthOpen = if (mood == AuraMood.SPEAKING) 1f else 0f)
+    val actingPulsePhase by rememberActingAnimation()
+    val (errorFlashPhase, errorDimPhase) by rememberErrorAnimation()
+
+    // Map AuraMood to AvatarState
+    val avatarState = when (mood) {
+        AuraMood.IDLE -> AvatarState.Neutral(breathPhase = breathPhase)
+        AuraMood.LISTENING -> AvatarState.Listening(ripplePhase = ripplePhase, scale = 1.1f)
+        AuraMood.THINKING -> AvatarState.Thinking(rotationDegrees = rotationDegrees, violetShift = violetShift)
+        AuraMood.SPEAKING -> AvatarState.Speaking(mouthOpen = speakingMouthOpen, scale = 1f)
+        AuraMood.ACTING -> AvatarState.Acting(pulsePhase = actingPulsePhase, scale = 1.05f)
+    }
+
     Column(
         modifier
             .fillMaxSize()
@@ -63,9 +89,14 @@ fun AuraHomeScreen(
         Text(clock, color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Thin)
         Text(date, color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
 
+        // Orb - fills available space
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val side = minOf(maxWidth, maxHeight)
-            AuraFigure(mood, Modifier.size(side))
+            OrbRenderer(
+                state = avatarState,
+                mouthOpen = speakingMouthOpen,
+                Modifier.size(side)
+            )
         }
 
         if (status != null) {
@@ -94,7 +125,7 @@ fun AuraHomeScreen(
                 decorationBox = { inner ->
                     Box(Modifier.padding(vertical = 10.dp)) {
                         if (input.isEmpty()) {
-                            Text("Ask Hermes...", color = Color.White.copy(alpha = 0.4f), fontSize = 16.sp)
+                            Text("Ask Aura...", color = Color.White.copy(alpha = 0.4f), fontSize = 16.sp)
                         }
                         inner()
                     }
@@ -134,4 +165,19 @@ private fun CommandIcon(sendMode: Boolean) {
             drawLine(col, Offset(w * 0.5f, h * 0.75f), Offset(w * 0.5f, h * 0.95f), sw, StrokeCap.Round)
         }
     }
+}
+
+// Violet shift animation for thinking state
+@Composable
+fun rememberThinkingVioletShift(): Float {
+    val infiniteTransition = rememberInfiniteTransition(label = "violetShift")
+    return infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = Easing { it }),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "violetShift"
+    ).value
 }

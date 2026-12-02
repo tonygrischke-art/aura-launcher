@@ -113,16 +113,66 @@ fun AuraFigure(mood: AuraMood, modifier: Modifier = Modifier) {
                 style = Stroke(width = 1.5.dp.toPx()))
         }
 
+        // Thinking arc - concentric with halo ring
+        when (mood) {
+            AuraMood.THINKING -> {
+                drawArc(
+                    color = AuraColors.Violet.copy(alpha = 0.75f),
+                    startAngle = 90f + (time * 120f) % 360f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = haloTopLeft,
+                    size = haloSize,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            AuraMood.LISTENING -> {
+                drawArc(
+                    color = AuraColors.Cyan.copy(alpha = 0.65f),
+                    startAngle = 90f + (time * 80f) % 360f,
+                    sweepAngle = 120f,
+                    useCenter = false,
+                    topLeft = haloTopLeft,
+                    size = haloSize,
+                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
         val figScale = (1f + 0.0075f * (1f - cos(twoPi * time / 8f))) * moodScale * pop.value
         val dy = (-3f * (1f - cos(twoPi * time / 12f))).dp.toPx()
         withTransform({
             translate(top = dy)
             scale(figScale, figScale, pivot = c)
         }) {
-            drawImage(
+            drawImageRect(
                 image = bitmap,
-                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                blendMode = BlendMode.Screen)
+                srcRect = null,
+                dstRect = androidx.compose.ui.geometry.Rect(
+                    left = c.x - r,
+                    top = c.y - r,
+                    right = c.x + r,
+                    bottom = c.y + r
+                ),
+                blendMode = BlendMode.Screen
+            )
+            // Fade bottom and side edges into black background
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.3f), Color.Black),
+                    start = 0.4f, end = 1f
+                ),
+                topLeft = Offset(c.x - r, c.y - r),
+                size = Size(r * 2f, r * 2f)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Black, Color.Transparent, Color.Transparent, Color.Black),
+                    start = 0f, end = 1f
+                ),
+                topLeft = Offset(c.x - r, c.y - r),
+                size = Size(r * 2f, r * 2f)
+            )
         }
     }
 }

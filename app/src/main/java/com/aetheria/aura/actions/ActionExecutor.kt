@@ -3,7 +3,6 @@ package com.aetheria.aura.actions
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.aetheria.aura.actions.AuraAction.OpenApp
-import com.aetheria.aura.net.HermesClient
 
 /**
  * Executes parsed AuraAction results.
