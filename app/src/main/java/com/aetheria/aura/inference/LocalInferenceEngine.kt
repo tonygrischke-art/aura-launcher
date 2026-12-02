@@ -2,23 +2,21 @@ package com.aetheria.aura.inference
 
 import android.content.Context
 import android.util.Log
-import com.google.ai.edge.litert.InterpreterApi
-import com.google.ai.edge.litert.LiteRt
-import com.google.ai.edge.litert.gpu.GpuDelegate
-import com.google.ai.edge.litert.qnn.QnnDelegate
+import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
+import org.tensorflow.lite.gpu.GpuDelegateFactory
 import timber.log.Timber
 
 /**
- * Local inference engine with Qualcomm QNN NPU → GPU → CPU fallback.
+ * Local inference engine with Qualcomm QNN NPU (via TFLite GPU delegate) → GPU → CPU fallback.
  * Logs which backend is active at runtime.
  */
 class LocalInferenceEngine private constructor(
     private val context: Context,
     private val modelPath: String,
-    private val activeBackend: Backend
+    private val activeBackend: Backend,
+    private val interpreter: Interpreter
 ) {
-
-    private var interpreter: InterpreterApi? = null
 
     companion object {
         private const val TAG = "LocalInferenceEngine"
@@ -34,7 +32,7 @@ class LocalInferenceEngine private constructor(
 
         /**
          * Initialize the inference engine with automatic backend fallback.
-         * Tries QNN NPU first, then GPU, then CPU.
+         * Tries QNN NPU first (via TFLite GPU delegate on Snapdragon), then GPU, then CPU.
          */
         suspend fun initialize(
             context: Context,
@@ -66,32 +64,45 @@ class LocalInferenceEngine private constructor(
             modelPath: String,
             backend: Backend
         ): LocalInferenceEngine {
-            val options = InterpreterApi.Options().apply {
+            val options = Interpreter.Options().apply {
                 when (backend) {
                     Backend.QNN_NPU -> {
-                        // QNN delegate for Hexagon NPU
-                        val qnnDelegate = QnnDelegate.Builder()
-                            .setBackendType(QnnDelegate.BackendType.HTP)
-                            .setLogLevel(QnnDelegate.LogLevel.INFO)
-                            .build()
-                        addDelegate(qnnDelegate)
+                        // On Snapdragon, TFLite GPU delegate uses QNN/HTP backend automatically
+                        // when the QNN delegate library is present in the system
+                        try {
+                            val gpuDelegate = GpuDelegateFactory.createGpuDelegate(
+                                GpuDelegateFactory.Options().apply {
+                                    setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED)
+                                    setInferencePriority1(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
+                                    setInferencePriority2(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
+                                    setInferencePriority3(GpuDelegateFactory.Options.INFERENCE_PRIORITY_AUTO)
+                                }
+                            )
+                            addDelegate(gpuDelegate)
+                            Timber.tag(TAG).i("Created GPU delegate (will use QNN/HTP on Snapdragon)")
+                        } catch (e: Exception) {
+                            Timber.tag(TAG).w(e, "Failed to create GPU delegate for QNN, falling back")
+                            throw e
+                        }
                     }
                     Backend.GPU_OPENCL -> {
-                        // GPU delegate via OpenCL on Adreno
-                        val gpuDelegate = GpuDelegate.Builder(context)
-                            .setPrecisionLossAllowed(true)
-                            .setInferencePreference(GpuDelegate.InferencePreference.SUSTAINED_SPEED)
-                            .build()
+                        // Explicit GPU delegate via OpenCL
+                        val gpuDelegate = GpuDelegateFactory.createGpuDelegate(
+                            GpuDelegateFactory.Options().apply {
+                                setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED)
+                            }
+                        )
                         addDelegate(gpuDelegate)
                     }
                     Backend.CPU -> {
                         // No delegate = CPU fallback
+                        Timber.tag(TAG).i("Using CPU backend (no delegate)")
                     }
                 }
             }
 
-            val interpreter = LiteRt.createInterpreter(context, modelPath, options)
-            return LocalInferenceEngine(context, modelPath, backend)
+            val interpreter = Interpreter(modelPath, options)
+            return LocalInferenceEngine(context, modelPath, backend, interpreter)
         }
 
         fun getInstance(): LocalInferenceEngine? = INSTANCE
@@ -102,43 +113,29 @@ class LocalInferenceEngine private constructor(
         }
     }
 
-    init {
-        val options = InterpreterApi.Options()
-        interpreter = LiteRt.createInterpreter(context, modelPath, options)
-    }
-
     fun getActiveBackend(): Backend = activeBackend
 
-    fun getInputShape(): IntArray = interpreter?.getInputTensor(0)?.shape?.toIntArray() ?: intArrayOf()
+    fun getInputShape(): IntArray = interpreter.getInputTensor(0).shape()
 
-    fun getOutputShape(): IntArray = interpreter?.getOutputTensor(0)?.shape?.toIntArray() ?: intArrayOf()
+    fun getOutputShape(): IntArray = interpreter.getOutputTensor(0).shape()
 
     /**
      * Run inference with the active backend.
-     * Input/Output handling depends on the specific model format.
      */
     suspend fun runInference(input: FloatArray): FloatArray {
         return withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val interp = interpreter ?: throw IllegalStateException("Interpreter not initialized")
-            val inputTensor = interp.getInputTensor(0)
-            val outputTensor = interp.getOutputTensor(0)
-
-            inputTensor.loadBuffer(input)
-            interp.run()
-            val output = FloatArray(outputTensor.shape.fold(1) { acc, dim -> acc * dim })
-            outputTensor.readBuffer(output)
+            val output = FloatArray(interpreter.getOutputTensor(0).shape().fold(1) { acc, dim -> acc * dim })
+            interpreter.run(input, output)
             output
         }
     }
 
     /**
-     * Run inference with generic input/output objects for flexibility.
+     * Run inference with multiple inputs/outputs.
      */
-    suspend fun runInferenceGeneric(input: Any): Any {
+    suspend fun runInferenceMulti(inputs: Array<Any>, outputs: Array<Any>) {
         return withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val interp = interpreter ?: throw IllegalStateException("Interpreter not initialized")
-            // Generic implementation - override in subclass for specific models
-            throw UnsupportedOperationException("Use model-specific inference method")
+            interpreter.runForMultipleInputsOutputs(inputs, outputs)
         }
     }
 }

@@ -9,6 +9,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.tensorflow.lite.Interpreter
 import timber.log.Timber
 
 /**
@@ -63,7 +64,7 @@ class QwenVLInference private constructor(
                 return modelFile.absolutePath
             }
             // Fallback to assets (bundled model)
-            // Note: Assets need to be copied to files dir for LiteRT to read
+            // Note: Assets need to be copied to files dir for TFLite to read
             val copiedPath = copyFromAssets(context, fileName)
             return copiedPath
         }

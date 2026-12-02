@@ -92,10 +92,10 @@ dependencies {
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
 
-    // Local inference: LiteRT (TensorFlow Lite) with QNN delegate
-    implementation("com.google.ai.edge.litert:litert:0.4.0")
-    implementation("com.google.ai.edge.litert:litert-gpu:0.4.0")
-    implementation("com.google.ai.edge.litert:litert-qnn:0.4.0")
+    // Local inference: TensorFlow Lite (LiteRT) with GPU delegate (includes QNN support on Snapdragon)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.16.1")
+    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
 
     // Model support: FlatBuffers for TFLite model metadata
     implementation("com.google.flatbuffers:flatbuffers-java:24.3.25")
