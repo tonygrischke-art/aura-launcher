@@ -240,11 +240,19 @@ class InferenceManager private constructor(
         if (isInitialized && genieXEngine != null && genieXEngine!!.isModelLoaded()) {
             try {
                 Timber.tag("InferenceManager").i("Running local GenieX inference...")
-                val result = if (image != null && genieXEngine!!.isVlmLoaded()) {
-                    val tempFile = saveBitmapToTempFile(image)
-                    genieXEngine!!.generateWithImage(tempFile.absolutePath, prompt)
-                } else {
-                    genieXEngine!!.generateText(prompt)
+                val result = when {
+                    image != null && genieXEngine!!.isVlmLoaded() -> {
+                        val tempFile = saveBitmapToTempFile(image)
+                        genieXEngine!!.generateWithImage(tempFile.absolutePath, prompt)
+                    }
+                    isVlmLoaded() && image == null -> {
+                        // VLM in text-only mode: try text generation first
+                        genieXEngine!!.generateText(prompt)
+                    }
+                    else -> {
+                        // LLM mode (no VLM or VLM failed earlier)
+                        genieXEngine!!.generateText(prompt)
+                    }
                 }
                 if (!result.isError) {
                     return InferenceResult(
