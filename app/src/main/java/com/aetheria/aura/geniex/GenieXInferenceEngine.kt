@@ -363,7 +363,8 @@ class GenieXInferenceEngine private constructor(
         maxTokens: Int = 2048,
         enableThinking: Boolean = false
     ): GenieXResult {
-        if (llmWrapper == null) {
+        useVlm = vlmWrapper != null
+        if (!useVlm && llmWrapper == null) {
             return GenieXResult.error("No LLM loaded")
         }
 
@@ -373,61 +374,127 @@ class GenieXInferenceEngine private constructor(
             val startTime = System.currentTimeMillis()
             var resultText: GenieXResult? = null
 
-            val templateResult = llmWrapper!!.applyChatTemplate(
-                arrayOf(com.geniex.sdk.bean.ChatMessage("user", prompt)),
-                null, // tools
-                false, // enable_thinking
-                false, // add_generation_prompt
-                true // continue_final_message
-            ).getOrThrow()
-
-            val generationConfig = GenerationConfig(
-                maxTokens = maxTokens,
-                stopWords = emptyArray(),
-                stopCount = 0,
-                samplerConfig = null,
-                imagePaths = emptyArray(),
-                imageCount = 0,
-                audioPaths = emptyArray(),
-                audioCount = 0,
-                slidingWindow = false,
-                slidingWindowNKeep = 0
-            )
-
-            llmWrapper!!
-                .generateStreamFlow(
-                    templateResult.formattedText,
-                    intArrayOf(), // token_ids
-                    floatArrayOf(), // logits
-                    0, // n_past
-                    generationConfig
+            if (useVlm) {
+                // VLM text-only mode: use VlmWrapper
+                val message = com.geniex.sdk.bean.VlmChatMessage(
+                    role = "user",
+                    contents = mutableListOf<VlmContent>(
+                        VlmContent("text", prompt)
+                    ),
+                    toolCalls = emptyList(),
+                    toolCallId = "",
+                    toolName = "",
+                    reasoningContent = ""
                 )
-                .collect { result ->
-                    when (result) {
-                        is LlmStreamResult.Token -> {
-                            if (firstTokenTime == null) {
-                                firstTokenTime = System.currentTimeMillis()
+                val templateResult = vlmWrapper!!
+                    .applyChatTemplate(
+                        arrayOf(message),
+                        null, // tools
+                        false, // enable_thinking
+                        false // add_generation_prompt
+                    )
+                    .getOrThrow()
+                val generationConfig = GenerationConfig(
+                    maxTokens = maxTokens,
+                    stopWords = emptyArray(),
+                    stopCount = 0,
+                    samplerConfig = null,
+                    imagePaths = emptyArray(),
+                    imageCount = 0,
+                    audioPaths = emptyArray(),
+                    audioCount = 0,
+                    slidingWindow = false,
+                    slidingWindowNKeep = 0
+                )
+                vlmWrapper!!
+                    .generateStreamFlow(
+                        templateResult.formattedText,
+                        generationConfig
+                    )
+                    .collect { result ->
+                        when (result) {
+                            is LlmStreamResult.Token -> {
+                                if (firstTokenTime == null) {
+                                    firstTokenTime = System.currentTimeMillis()
+                                }
+                                sb.append(result.text)
                             }
-                            sb.append(result.text)
+                            is LlmStreamResult.Completed -> {
+                                val latencyMs = System.currentTimeMillis() - startTime
+                                val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
+                                val tokensPerSec = if (latencyMs > 0) {
+                                    (result.profile.generatedTokens * 1000.0 / latencyMs)
+                                } else 0.0
+                                resultText = GenieXResult(
+                                    text = sb.toString(),
+                                    backend = currentRuntimeId!!,
+                                    computeUnit = currentComputeUnit!!,
+                                    latencyMs = latencyMs,
+                                    ttftMs = ttftMs,
+                                    tokensPerSec = tokensPerSec,
+                                    tokensGenerated = result.profile.generatedTokens.toInt()
+                                )
+                            }
+                            is LlmStreamResult.Error -> {
+                                resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
+                            }
                         }
-                        is LlmStreamResult.Completed -> {
-                            val latencyMs = System.currentTimeMillis() - startTime
-                            val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                            val tokensPerSec = if (latencyMs > 0) {
-                                (result.profile.generatedTokens * 1000.0 / latencyMs)
-                            } else 0.0
-                            resultText = GenieXResult(
-                                text = sb.toString(),
-                                backend = currentRuntimeId!!,
-                                computeUnit = currentComputeUnit!!,
-                                latencyMs = latencyMs,
-                                ttftMs = ttftMs,
-                                tokensPerSec = tokensPerSec,
-                                tokensGenerated = result.profile.generatedTokens.toInt()
-                            )
-                        }
-                        is LlmStreamResult.Error -> {
-                            resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
+                    }
+            } else {
+                // LLM mode: use LlmWrapper (original code)
+                val templateResult = llmWrapper!!.applyChatTemplate(
+                    arrayOf(com.geniex.sdk.bean.ChatMessage("user", prompt)),
+                    null, // tools
+                    false, // enable_thinking
+                    false, // add_generation_prompt
+                    true // continue_final_message
+                ).getOrThrow()
+                val generationConfig = GenerationConfig(
+                    maxTokens = maxTokens,
+                    stopWords = emptyArray(),
+                    stopCount = 0,
+                    samplerConfig = null,
+                    imagePaths = emptyArray(),
+                    imageCount = 0,
+                    audioPaths = emptyArray(),
+                    audioCount = 0,
+                    slidingWindow = false,
+                    slidingWindowNKeep = 0
+                )
+                llmWrapper!!
+                    .generateStreamFlow(
+                        templateResult.formattedText,
+                        intArrayOf(), // token_ids
+                        floatArrayOf(), // logits
+                        0, // n_past
+                        generationConfig
+                    )
+                    .collect { result ->
+                        when (result) {
+                            is LlmStreamResult.Token -> {
+                                if (firstTokenTime == null) {
+                                    firstTokenTime = System.currentTimeMillis()
+                                }
+                                sb.append(result.text)
+                            }
+                            is LlmStreamResult.Completed -> {
+                                val latencyMs = System.currentTimeMillis() - startTime
+                                val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
+                                val tokensPerSec = if (latencyMs > 0) {
+                                    (result.profile.generatedTokens * 1000.0 / latencyMs)
+                                } else 0.0
+                                resultText = GenieXResult(
+                                    text = sb.toString(),
+                                    backend = currentRuntimeId!!,
+                                    computeUnit = currentComputeUnit!!,
+                                    latencyMs = latencyMs,
+                                    ttftMs = ttftMs,
+                                    tokensPerSec = tokensPerSec,
+                                    tokensGenerated = result.profile.generatedTokens.toInt()
+                                )
+                            }
+                            is LlmStreamResult.Error -> {
+                                resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
                         }
                     }
                 }
