@@ -116,7 +116,7 @@ class InferenceManager private constructor(
         return try {
             java.util.zip.ZipFile(zip).use { zf ->
                 val entry = zf.entries().asSequence()
-                    .firstOrNull { it.name.endsWith("metadata.json") }
+                    .firstOrNull { it.name == "metadata.json" || it.name.endsWith("/metadata.json") }
                 if (entry != null) {
                     val text = zf.getInputStream(entry).bufferedReader().readText(Charsets.UTF_8)
                     val obj = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
