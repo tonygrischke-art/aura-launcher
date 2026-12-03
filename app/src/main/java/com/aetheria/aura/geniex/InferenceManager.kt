@@ -114,21 +114,18 @@ class InferenceManager private constructor(
      */
     private fun readBundleMetadata(zip: java.io.File): Pair<String, String>? {
         return try {
-            java.util.zip.ZipInputStream(zip.inputStream().buffered(1 shl 20)).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (entry.name.endsWith("metadata.json")) {
-                        val text = zis.readBytes().toString(Charsets.UTF_8)
-                        val obj = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
-                        val id = obj["model_id"]?.jsonPrimitive?.content
-                        val precRaw = obj["precision"]?.jsonPrimitive?.content // e.g. PRECISION_W4A16
-                        val prec = precRaw?.removePrefix("PRECISION_")?.lowercase()
-                        Timber.tag("InferenceManager").i("bundle metadata: model_id=$id precision=$prec")
-                        return if (id != null) Pair(id, prec ?: "w4a16") else null
-                    }
-                    entry = zis.nextEntry
-                }
-                null
+            java.util.zip.ZipFile(zip).use { zf ->
+                val entry = zf.entries().asSequence()
+                    .firstOrNull { it.name.endsWith("metadata.json") }
+                if (entry != null) {
+                    val text = zf.getInputStream(entry).bufferedReader().readText(Charsets.UTF_8)
+                    val obj = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
+                    val id = obj["model_id"]?.jsonPrimitive?.content
+                    val precRaw = obj["precision"]?.jsonPrimitive?.content // e.g. PRECISION_W4A16
+                    val prec = precRaw?.removePrefix("PRECISION_")?.lowercase()
+                    Timber.tag("InferenceManager").i("bundle metadata: model_id=$id precision=$prec")
+                    if (id != null) Pair(id, prec ?: "w4a16") else null
+                } else null
             }
         } catch (e: Exception) {
             Timber.tag("InferenceManager").w("metadata.json read failed: ${e.message}")
