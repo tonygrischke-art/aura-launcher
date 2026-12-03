@@ -118,7 +118,7 @@ class InferenceManager private constructor(
                 val entry = zf.entries().asSequence()
                     .firstOrNull { it.name == "metadata.json" || it.name.endsWith("/metadata.json") }
                 if (entry != null) {
-                    val text = zf.getInputStream(entry).bufferedReader().readText(Charsets.UTF_8)
+                    val text = java.io.InputStreamReader(zf.getInputStream(entry), Charsets.UTF_8).bufferedReader().readText()
                     val obj = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
                     val id = obj["model_id"]?.jsonPrimitive?.content
                     val precRaw = obj["precision"]?.jsonPrimitive?.content // e.g. PRECISION_W4A16
