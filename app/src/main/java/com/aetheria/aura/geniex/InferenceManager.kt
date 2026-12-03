@@ -239,6 +239,7 @@ class InferenceManager private constructor(
         // Try local only - no remote fallback
         val modelLoaded = genieXEngine!!.isModelLoaded()
                 val vlmLoaded = genieXEngine!!.isVlmLoaded()
+                Timber.tag("InferenceManager").i("DEBUG: modelLoaded=$modelLoaded, vlmLoaded=$vlmLoaded, image==null=${image == null}")
                 if (isInitialized && genieXEngine != null && (modelLoaded || (vlmLoaded && image == null))) {
             try {
                 Timber.tag("InferenceManager").i("Running local GenieX inference...")
