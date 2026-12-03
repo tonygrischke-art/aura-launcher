@@ -245,7 +245,7 @@ class InferenceManager private constructor(
                         val tempFile = saveBitmapToTempFile(image)
                         genieXEngine!!.generateWithImage(tempFile.absolutePath, prompt)
                     }
-                    isVlmLoaded() && image == null -> {
+                    genieXEngine!!.isVlmLoaded() && image == null -> {
                         // VLM in text-only mode: try text generation first
                         genieXEngine!!.generateText(prompt)
                     }
