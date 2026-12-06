@@ -32,20 +32,22 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Run unit tests
+        run: |
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
       - name: Publish APK to GitHub Release (tag = short commit hash)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          SHORT="${GITHUB_SHA::7}"
-          TAG="aura-$SHORT"
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
-          mv "$APK" "aura-debug-$SHORT.apk"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "aura-debug-$SHORT.apk" --clobber
-          else
-            gh release create "$TAG" "aura-debug-$SHORT.apk" --target "$GITHUB_SHA" \
-              --title "Aura $SHORT" \
-              --notes "Debug build from commit $SHORT (CI-assembled, debug-signed). Asset: aura-debug-$SHORT.apk"
-          fi
+                  set -euo pipefail
+                  SHORT="${GITHUB_SHA::7}"
+                  TAG="aura-$SHORT"
+                  APK="app/build/outputs/apk/debug/app-debug.apk"
+                  test -f "$APK"
+                  mv "$APK" "aura-debug-$SHORT.apk"
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                    gh release upload "$TAG" "aura-debug-$SHORT.apk" --clobber
+                  else
+                    gh release create "$TAG" "aura-debug-$SHORT.apk" --target "$GITHUB_SHA" --title "Aura $SHORT" --notes "Debug build from commit $SHORT (CI-assembled, debug-signed). Asset: aura-debug-$SHORT.apk"
+                  fi
