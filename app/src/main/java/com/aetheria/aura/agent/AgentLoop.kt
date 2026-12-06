@@ -2,7 +2,7 @@ package com.aetheria.aura.agent
 
 import com.aetheria.aura.actions.AuraAction
 import com.aetheria.aura.models.ModelTier
-import com.aetheria.aura.net.InferenceClient
+import com.aetheria.aura.InferenceManager
 import android.util.Log
 
 /** Maximum number of steps in the agent loop before automatic abort. */
@@ -116,7 +116,7 @@ object AgentLoop {
 
         // Generate response using the model
         val rawResponse = try {
-            InferenceClient.send(command)
+            InferenceManager.generateResponse(command)
         } catch (e: Exception) {
             return LoopStepResult.Error("Inference unreachable: ${e.message}")
         }

@@ -3,6 +3,7 @@ package com.aetheria.aura
 import android.content.Context
 import android.content.res.Resources
 import android.util.Log
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
@@ -120,7 +121,7 @@ object ModelList {
     @JvmStatic
     fun parse(text: String): ModelList? {
         try {
-            val obj = java.util JSONObject(text)
+            val obj = JSONObject(text)
             val runtimes = if (obj.has("runtimes")) {
                 val r = obj.getJSONObject("runtimes")
                 InferenceManager._ModelListParser.Runtimes(

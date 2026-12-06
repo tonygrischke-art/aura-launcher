@@ -5,7 +5,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.util.Log
-import androidx.core.view compatibility)
+import androidx.core.view.ViewCompat
 
 // Tag for log messages
 private const val TAG = "AuraAccessibilityService"

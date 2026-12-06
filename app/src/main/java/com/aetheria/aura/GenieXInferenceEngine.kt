@@ -1,6 +1,7 @@
 package com.aetheria.aura
 
-import com.aetheria.aura.actions.AuraAction
+import android.util.Log
+import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -21,6 +22,9 @@ object GenieXInferenceEngine {
 
     /** System prompt that makes the model answer with ONLY one JSON object.
      *  This is the "AuraPrompt" format used by generateResponse().
+     *  The model is expected to respond with exactly one JSON object:
+     *  {"action":"<name>","args":{"key":"value"}}
+     *  Falls back to Unknown on any error or malformed response.
      */
     const val SYSTEM_PROMPT = """You are Aura, a fully on-device autonomous AI launcher for Android.
 - Operate ANY app or website like a human: read the screen, tap anywhere, type into text fields, fill forms, tick checkboxes, scroll, navigate, submit
@@ -41,78 +45,21 @@ Return EXACTLY one JSON object with no prose, no markdown fences, no extra text:
 {"action":"<action_name>","args":{"<key>":"<value>",...}}
 The action must be one of: open_app, open_url, call, send_sms, say, unknown.
 If the command cannot be expressed as one of these, use {"action":"unknown","args":{}}.
-""")
+"""
 
     /** Generate a response from the model given a user command.
-     *  The model is expected to respond with exactly one JSON object:
-     *  {"action":"<name>","args":{"key":"value"}}
-     *  Falls back to Unknown on any error or malformed response.
+     *  Until a native llama.cpp runtime is integrated, returns Unknown.
+     *  In a real implementation, this would invoke the llama.cpp runtime
+     *  with the system prompt + user prompt, and parse the JSON response.
      *  @param prompt the user's voice/typed command
      *  @return parsed AuraAction
      */
     @JvmStatic
     fun generateResponse(prompt: String): AuraAction {
-        // In a real implementation, this would invoke the llama.cpp runtime
-        // with the system prompt + user prompt, and parse the JSON response.
-        // For now, simulate a simple parse flow.
-        // TODO: Actual GenieX runtime invocation here
+        // TODO: Actual llama.cpp runtime invocation here
         // e.g., llama.cpp server or native library call
-
-        // Simulate: try to extract first balanced {...} from prompt+system
-        val fullPrompt = "$SYSTEM_PROMPT\nUser: $prompt"
-        return try {
-            // Try clean JSON parse first
-            val trimmed = fullPrompt.trim()
-            // Look for first balanced {...}
-            val startIdx = trimmed.indexOf('{')
-            if (startIdx >= 0) {
-                var depth = 0
-                var endIdx = -1
-                for (i in startIdx until trimmed.length) {
-                    when (trimmed[i]) {
-                        '{' -> depth++
-                        '}' -> {
-                            depth--
-                            if (depth == 0) {
-                                endIdx = i
-                                break
-                            }
-                        }
-                    }
-                }
-                if (endIdx >= 0) {
-                    val candidate = trimmed.substring(startIdx, endIdx + 1).trim()
-                    val action = java.util JSONObject(candidate).getString("action")
-                    val args = java.util JSONObject(candidate).optJSONObject("args")
-                    when (action) {
-                        "open_app" -> {
-                            val target = args?.getString("target") ?: ""
-                            AuraAction.OpenApp(target)
-                        }
-                        "open_url" -> {
-                            val url = args?.getString("url") ?: ""
-                            AuraAction.OpenUrl(url)
-                        }
-                        "call" -> {
-                            val phone = args?.getString("phone") ?: ""
-                            AuraAction.Call(phone)
-                        }
-                        "send_sms" -> {
-                            val p = args?.getString("phone") ?: ""
-                            val msg = args?.getString("message")
-                            AuraAction.SendSms(p, msg)
-                        }
-                        "say" -> {
-                            val text = args?.getString("text") ?: ""
-                            AuraAction.Say(text)
-                        }
-                        else -> AuraAction.Unknown
-                    }
-                } else AuraAction.Unknown
-            } else AuraAction.Unknown
-        } catch (e: Exception) {
-            AuraAction.Unknown
-        }
+        // Until then, return Unknown - do NOT parse SYSTEM_PROMPT
+        return AuraAction.Unknown
     }
 
     /** Load a model by its ModelInfo, returning whether it was successfully loaded.
@@ -123,15 +70,15 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
      *  @param info the ModelInfo to load
      *  @return false (model loading not yet implemented)
      */
-       @JvmStatic
-       fun loadModel(info: ModelInfo): Boolean {
-           Log.i(TAG, "Loading model: ${info.name} tier=${info.runtimeId} computeUnit=${info.computeUnit} isVlm=${info.isVlm}")
-           // TODO: Actual llama.cpp runtime invocation here
-           // e.g., llama.cpp server or native library call
-           // Missing: libllama.so, CMakeLists.txt integration, GGUF model assets
-           // Until real implementation, return false to avoid fake success
-           return false
-       }
+    @JvmStatic
+    fun loadModel(info: ModelInfo): Boolean {
+        Log.i(TAG, "Loading model: ${info.name} tier=${info.runtimeId} computeUnit=${info.computeUnit} isVlm=${info.isVlm}")
+        // TODO: Actual llama.cpp runtime invocation here
+        // e.g., llama.cpp server or native library call
+        // Missing: libllama.so, CMakeLists.txt integration, GGUF model assets
+        // Until real implementation, return false to avoid fake success
+        return false
+    }
 
     /** Unload the currently loaded model. */
     @JvmStatic

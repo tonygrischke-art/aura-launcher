@@ -15,7 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.actions.AuraAction
-import com.aetheria.aura.net.InferenceClient
+import com.aetheria.aura.InferenceManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                         phase = AuraMood.THINKING
                         try {
                             // Send command to inference engine
-                            val rawResponse = InferenceClient.send(cmd)
+                            val rawResponse = InferenceManager.generateResponse(cmd)
                             // Parse the model's response into an AuraAction
                             val action = AuraAction.parseFromModelText(rawResponse)
                             phase = AuraMood.ACTING
