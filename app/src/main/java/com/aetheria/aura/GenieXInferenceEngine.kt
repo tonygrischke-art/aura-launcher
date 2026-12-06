@@ -116,19 +116,22 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
     }
 
     /** Load a model by its ModelInfo, returning whether it was successfully loaded.
-     *  In a real implementation, this would invoke the llama.cpp runtime
-     *  to load the .gguf file. For now, simulate the load operation.
+     *  TODO: Actual llama.cpp runtime invocation here.
+     *  Missing: libllama.cpp shared library, CMakeLists.txt build integration,
+     *  and GGUF model file assets bundled into the app.
+     *  Until implemented, returns false (model not loaded) to avoid fake success.
      *  @param info the ModelInfo to load
-     *  @return true if loaded (simulated)
+     *  @return false (model loading not yet implemented)
      */
-    @JvmStatic
-    fun loadModel(info: ModelInfo): Boolean {
-        Log.i(TAG, "Loading model: ${info.name} tier=${info.runtimeId} computeUnit=${info.computeUnit} isVlm=${info.isVlm}")
-        // TODO: Actual llama.cpp runtime invocation here
-        // e.g., llama.cpp server or native library call
-        // Persist model state (backend, compute unit, tokens/s, etc.)
-        return true
-    }
+       @JvmStatic
+       fun loadModel(info: ModelInfo): Boolean {
+           Log.i(TAG, "Loading model: ${info.name} tier=${info.runtimeId} computeUnit=${info.computeUnit} isVlm=${info.isVlm}")
+           // TODO: Actual llama.cpp runtime invocation here
+           // e.g., llama.cpp server or native library call
+           // Missing: libllama.so, CMakeLists.txt integration, GGUF model assets
+           // Until real implementation, return false to avoid fake success
+           return false
+       }
 
     /** Unload the currently loaded model. */
     @JvmStatic

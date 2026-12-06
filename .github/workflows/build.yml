@@ -2,7 +2,8 @@ name: Build and Release Debug APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip/phase1-4]
+  workflow_dispatch: {}
 
 permissions:
   contents: write
