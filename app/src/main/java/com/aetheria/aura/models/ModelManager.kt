@@ -3,76 +3,51 @@ package com.aetheria.aura.models
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.aetheria.aura.GenieXInferenceEngine
+import com.aetheria.aura.ModelInfo as EngineModelInfo
 
-/** Manages model loading, unloading, and persistence of user choices.
- *  All models are Heretic/abliterated, GGUF via GenieXInferenceEngine runtime.
- *  RuntimeId: llama_cpp. ComputeUnit: gpu by default; cpu is fallback.
- *  isVlm=true for VISION tier. Never NPU by default.
- */
 class ModelManager(
     private val ctx: Context,
     private val prefs: SharedPreferences
 ) {
-
     private val TAG = "ModelManager"
 
-    /** Load a model by its ModelInfo, returning whether it was successfully loaded.
-     *  Invokes GenieXInferenceEngine.loadModel to load the .gguf file through the
-     *  engine's runtime (runtimeId = llama_cpp, computeUnit = gpu by default, never NPU).
-     *  isVlm=true for VISION tier models (Qwen3-VL with mmproj).
-     *  Persists model state via GenieXInferenceEngine.
-     */
+    /** Returns false until a real native runtime exists. Never fakes success. */
     suspend fun loadModel(info: ModelInfo): Boolean {
-        return GenieXInferenceEngine.loadModel(info)
+        val engineInfo = EngineModelInfo(
+            name = info.name,
+            runtimeId = if (info.tier == ModelTier.VISION) "llama_cpp_vlm" else "llama_cpp",
+            computeUnit = info.tier.computeUnit,
+            isVlm = info.tier == ModelTier.VISION,
+            heretic = true,
+            quantization = "Q4_K_M",
+            mmproj = info.mmprojFile != null
+        )
+        val ok = GenieXInferenceEngine.loadModel(engineInfo)
+        if (ok) prefs.edit().putString("active_model", info.ggufFile).apply()
+        return ok
     }
 
-    /** Unload the currently loaded model. */
     suspend fun unloadModel() {
         Log.i(TAG, "Unloading current model")
         GenieXInferenceEngine.unloadModel()
         prefs.edit().remove("active_model").apply()
     }
 
-    /** Get the currently active model, or default if none set. */
     fun getActiveModel(): ModelInfo {
-        val activeGguf = prefs.getString("active_model", "")
-        return ModelCatalog.allCandidates
-            .firstOrDefault { it.gufFile == activeGguf }
-            ?: ModelCatalog.fastCandidates.firstOrNull()
-            ?: ModelInfo(
-                name = "Default Fast Model",
-                runtimeId = "llama_cpp",
-                computeUnit = "gpu",
-                isVlm = false,
-                heretic = false,
-                quantization = "Q4_K_M",
-                mmproj = false
-            )
+        val gguf = prefs.getString("active_model", "") ?: ""
+        return ModelCatalog.allCandidates.firstOrNull { it.ggufFile == gguf }
+            ?: ModelCatalog.fastCandidates.first()
     }
 
-    /** Check if the currently loaded model is of the specified tier. */
-    fun isTierActive(tier: ModelTier): Boolean {
-        return getActiveModel().tier == tier
-    }
+    fun isTierActive(tier: ModelTier): Boolean = getActiveModel().tier == tier
 
-    /** Persist user's tier preference. */
     fun setPreferredTier(tier: ModelTier) {
-        prefs.edit().putString("preferred_tier", tier.toString()).apply()
-        Log.i(TAG, "Preferred tier set to: $tier")
+        prefs.edit().putString("preferred_tier", tier.name).apply()
     }
 
-    /** Get user's preferred tier, defaults to FAST. */
     fun getPreferredTier(): ModelTier {
-        return ModelTier.valueOf(
-            prefs.getString("preferred_tier", ModelTier.FAST.toString())
-        )
+        val n = prefs.getString("preferred_tier", ModelTier.FAST.name) ?: ModelTier.FAST.name
+        return try { ModelTier.valueOf(n) } catch (e: IllegalArgumentException) { ModelTier.FAST }
     }
-}
-
-/** Extension function for finding the first matching element or default. */
-private fun <T> List<T>.firstOrDefault(predicate: (T) -> Boolean, defaultValue: T): T {
-    for (item in this) {
-        if (predicate(item)) return item
-    }
-    return defaultValue
 }

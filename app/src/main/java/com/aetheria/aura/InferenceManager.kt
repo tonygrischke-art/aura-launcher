@@ -52,16 +52,6 @@ data class ModelList(
     }
 }
 
-/** Model info from a GGUF bundle. */
-data class ModelInfo(
-    val name: String,
-    val runtimeId: String,     // "llama_cpp" or "qairt"
-    val computeUnit: String,   // "gpu" or "cpu"
-    val isVlm: Boolean,        // true for VISION tier
-    val heretic: Boolean,      // true when Heretic/abliterated
-    val quantization: String,  // e.g. "Q4_K_M"
-    val mmproj: Boolean        // true when mmproj file present for VLM
-)
 
 /** Model bundle import and the app-facing inference entry point. */
 object InferenceManager {
