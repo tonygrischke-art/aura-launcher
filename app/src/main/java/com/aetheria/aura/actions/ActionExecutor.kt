@@ -1,5 +1,7 @@
 package com.aetheria.aura.actions
 
+import com.aetheria.aura.AuraAction
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
