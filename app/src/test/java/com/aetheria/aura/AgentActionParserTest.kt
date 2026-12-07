@@ -2,7 +2,7 @@ package com.aetheria.aura
 
 import org.junit.Test
 import org.junit.Assert.*
-import com.aetheria.aura.AuraAction
+import com.aetheria.aura.actions.AuraAction
 
 /** Tests for AgentAction JSON parsing. */
 class AgentActionParserTest {

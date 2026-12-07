@@ -1,4 +1,4 @@
-package com.aetheria.aura
+package com.aetheria.aura.actions
 
 import org.json.JSONObject
 
