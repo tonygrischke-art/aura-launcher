@@ -1,9 +1,12 @@
 package com.aetheria.aura
 
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import com.aetheria.aura.avatar.AuraMood
-import com.aetheria.aura.avatar.AuraHomeScreen
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,28 +14,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.aetheria.aura.actions.ActionExecutor
+import com.aetheria.aura.actions.ActionResult
+import com.aetheria.aura.avatar.AuraHomeScreen
+import com.aetheria.aura.avatar.AuraMood
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.aetheria.aura.actions.ActionExecutor
-import com.aetheria.aura.actions.AuraAction
-import com.aetheria.aura.InferenceManager
-import androidx.activity.ComponentActivity
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.fillMaxSize
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val pm = packageManager
             AuraTheme {
                 var input by remember { mutableStateOf("") }
                 var focused by remember { mutableStateOf(false) }
@@ -41,35 +35,29 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
 
                 fun submit() {
-                    val cmd = input.trim(); if (cmd.isEmpty()) return
+                    val cmd = input.trim()
+                    if (cmd.isEmpty()) return
                     input = ""
                     status = null
                     scope.launch {
                         phase = AuraMood.THINKING
                         try {
-                            // Send command to inference engine
-                            val rawResponse = InferenceManager.generateResponse(cmd)
-                            // Parse the model's response into an AuraAction
-                            val action = AuraAction.parseFromModelText(rawResponse)
+                            val action = withContext(Dispatchers.Default) {
+                                GenieXInferenceEngine.generateResponse(cmd)
+                            }
                             phase = AuraMood.ACTING
-                            val execResult = ActionExecutor.execute(this, action, pm)
-                            when (execResult) {
-                                is ActionResult.Success -> {
-                                    status = "Done: ${execResult.message ?: "action completed"}"
-                                }
+                            when (val result = ActionExecutor.execute(this@MainActivity, action, packageManager)) {
+                                is ActionResult.Success -> status = "Done: ${result.message ?: "action completed"}"
                                 is ActionResult.Error -> {
                                     phase = AuraMood.ERROR
-                                    status = "Error: ${execResult.reason}"
-                                }
-                                else -> {
-                                    phase = AuraMood.ERROR
-                                    status = "Error: Unknown action result"
+                                    status = result.reason
                                 }
                             }
                             delay(900)
                         } catch (e: Exception) {
                             phase = AuraMood.ERROR
-                            status = "Inference unreachable: ${e.message}"
+                            status = "Error: ${e.message}"
+                            delay(900)
                         } finally {
                             phase = AuraMood.IDLE
                         }
@@ -79,7 +67,7 @@ class MainActivity : ComponentActivity() {
                 val shown = if (phase != AuraMood.IDLE) phase
                 else if (focused) AuraMood.LISTENING
                 else AuraMood.IDLE
-                AuraHomeScreen(shown, input, { input = it }, { submit() }, { focused = it }, { /* mic: UI only */ }, status)
+                AuraHomeScreen(shown, input, { input = it }, { submit() }, { focused = it }, { }, status)
             }
         }
     }
@@ -99,8 +87,8 @@ fun AuraTheme(content: @Composable () -> Unit) {
     )
     MaterialTheme(
         colorScheme = colors,
-        typography = androidx.compose.material3.Typography(),
-        shapes = androidx.compose.material3.Shapes(),
+        typography = Typography(),
+        shapes = Shapes(),
         content = content
     )
 }
