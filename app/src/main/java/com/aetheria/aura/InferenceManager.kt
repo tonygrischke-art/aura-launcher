@@ -124,10 +124,9 @@ object ModelList {
             val obj = JSONObject(text)
             val runtimes = if (obj.has("runtimes")) {
                 val r = obj.getJSONObject("runtimes")
-                InferenceManager._ModelListParser.Runtimes(
-                    llamaCpp = r.getString("llama_cpp"),
-                    qairt = r.getString("qairt")
-                )
+                val llamaCpp = if (r.has("llama_cpp")) r.getString("llama_cpp") else "gpu"
+                val qairt = if (r.has("qairt")) r.getString("qairt") else "NPU"
+                InferenceManager.Runtimes(llamaCpp = llamaCpp, qairt = qairt)
             } else null
 
             val models = mutableListOf<ModelInfo>()
@@ -146,7 +145,7 @@ object ModelList {
                 }
             }
 
-            return ModelList(runtimes = runtimes!!, models = models)
+            return ModelList(runtimes = runtimes, models = models)
         } catch (e: Exception) {
             Log.e("ModelList", "Parse error: ${e.message}", e)
             null

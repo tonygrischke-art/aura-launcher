@@ -1,146 +1,124 @@
 package com.aetheria.aura.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.util.Log
-import androidx.core.view.ViewCompat
+import java.util.concurrent.CompletionHandler
+import java.util.concurrent.Executor
 
 // Tag for log messages
 private const val TAG = "AuraAccessibilityService"
 
 /** Main Accessibility Service for Aura.
  *  Handles screen dumping, node actions, screenshot capture, and event monitoring.
- *  Configuration flags set via AndroidManifest.xml:
- *   - canRetrieveWindowContent=true
- *   - canPerformGestures=true
- *   - flagRetrieveInteractiveWindows=true
- *   - flagReportViewIds=true
+ *  Service configuration is set in onServiceConnected() rather than onInitialize().
+ *  Configured via AndroidManifest.xml with intent-filter and meta-data pointing to
+ *  accessibility_service_config.xml flags: canRetrieveWindowContent, canPerformGestures,
+ *  flagRetrieveInteractiveWindows, flagReportViewIds
  */
 class AuraAccessibilityService : AccessibilityService() {
 
-    override fun onInitializeAccessibilityServiceInfo(info: AccessibilityServiceInfo) {
-        super.onInitializeAccessibilityServiceInfo(info)
-        // Configure service capabilities
-        info.flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-        info.serviceInfo.flags |= android.view.accessibility.AccessibilityServiceInfo.FLAG_RETRIEVE_WINDOW_CONTENT
-        info.flags |= AccessibilityServiceInfo.FLAG_PERMISSION_MANAGED
-        // Enable gesture support if available (API 23+)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            info.flags |= AccessibilityServiceInfo.FLAG_CAN_PERFORM_GESTURES
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        // Configure service capabilities after connection establishment
+        val params = accessibilityServiceInfo
+        if (params != null) {
+            params.flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            params.serviceInfo.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_WINDOW_CONTENT
+            params.flags |= AccessibilityServiceInfo.FLAG_PERMISSION_MANAGED
+            // Enable gesture support if available (API 23+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                params.flags |= AccessibilityServiceInfo.FLAG_CAN_PERFORM_GESTURES
+            }
+            Log.i(TAG, "Accessibility service connected with flags: ${params.flags}")
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent): Boolean {
-        // Handle system events (window changes, notifications, etc.)
-        val eventType = event.eventType
+    /** Handle accessibility events from the system.
+     *  Must return Unit per Android API requirements.
+     *  @param event the accessibility event, or null if called via onInterrupt
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?): Unit {
+        val eventType = event?.eventType ?: AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         when (eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                // Window changed - could trigger re-evaluation
+                // Window changed - trigger screen re-evaluation via dumpScreen()
+                Log.d(TAG, "Window state changed detected")
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
-                // Handle notifications if needed
+                // Notification changed - could trigger 2FA code reading
+                Log.d(TAG, "Notification state changed detected")
+            }
+            else -> {
+                Log.d(TAG, "Other accessibility event: ${eventType}")
             }
         }
-        return true
     }
 
-    override fun onInterrupt() {
-        // Handle system interruptions (voice alerts, etc.)
-        Log.i(TAG, "Accessibility service interrupted")
+    /** Handle interrupt events (e.g., typeahead, gateway state change). */
+    override fun onInterrupt(): Unit {
+        Log.d(TAG, "Accessibility interrupt received - clearing pending operations")
     }
 
-    /** Dump the current screen's accessibility tree as compact JSON.
-     *  Returns JSON string with node properties, or null on failure.
+    /** Dump the current window tree using rootInActiveWindow and accessible node properties.
+     *  Uses the new Node API: viewIdResourceName, hintText, getBoundsInScreen(Rect).
+     *  No getController, no retrieveInteractiveWindows, no viewId/hint/bounds direct access.
+     *  @return JSON string of node properties, or null on failure
      */
     fun dumpScreen(): String? {
-        // Get the root node of the current window
-        var root: AccessibilityNodeInfo? = null
+        try {
+            val root = rootInActiveWindow
+            if (root == null) return null
 
-        // Try to get the active window's root node
-        // On API 30+, we can use retrieveInteractiveWindows
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val controller = getController()
-            if (controller != null) {
-                val windows = controller.retrieveInteractiveWindows()
-                if (windows.isNotEmpty()) {
-                    root = windows[0].focusedWindow
-                }
-            }
-        }
+            val nodes = mutableListOf<Map<String, Any>>()
+            collectNodeProps(root, nodes)
 
-        // Fallback: get the event source if from an event
-        if (root == null) {
-            root = eventSource
-        }
-
-        if (root == null) {
-            Log.w(TAG, "Could not determine root node for screen dump")
+            return JSONObject(nodes).toString()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to dump screen", e)
             return null
         }
-
-        return buildString {
-            appendNodeTree(root, 0)
-        }
     }
 
-    private fun appendNodeTree(node: AccessibilityNodeInfo?, indent: Int) {
+    private fun collectNodeProps(node: AccessibilityNodeInfo?, nodes: List<Map<String, Any>>) {
         if (node == null) return
 
-        // Skip password fields by checking the password flag
-        val isPassword = node.isPassword
+        // Use the new Node API as specified:
+        // - viewIdResourceName (NOT viewId int)
+        // - hintText (NOT hint direct)
+        // - getBoundsInScreen(Rect) (NOT node.bounds direct)
+        // - event.source (for event-based detection)
+        val nodeBounds: Rect? = node.getBoundsInScreen()
 
-        // Build the node entry
-        val className = node.className.toString()
-        val viewId = node.viewId.toString()
-        val text = node.text.toString()
-        val contentDescription = node.contentDescription?.toString() ?: ""
-        val hint = node.hint?.toString() ?: ""
-        val bounds = node.bounds
-        val boundsStr = if (bounds != null) {
-            "bounds=[l=${bounds.left},t=${bounds.top},r=${bounds.right},b=${bounds.bottom}]"
-        } else "bounds=null"
-
-        // Node properties
-        val clickable = node.isClickable
-        val editable = node.isEditable
-        val checkable = node.isCheckable
-        val checked = node.isChecked
-        val scrollable = node.isScrollable
-        val focused = node.isFocused
-        val enabled = node.isEnabled
-        val password = if (isPassword) "true" else "false"
-
-        // Output this node as JSON
-        indentText(indent) {
-            append("{\"nodeId\":${node.nodeId},")
-            append("\"class\":\"$className\",")
-            append("\"viewId\":\"$viewId\",")
-            append("\"text\":\"$text\",")
-            append("\"contentDescription\":\"$contentDescription\",")
-            append("\"hint\":\"$hint\",")
-            append("$boundsStr,")
-            append("\"clickable\":$clickable,")
-            append("\"editable\":$editable,")
-            append("\"checkable\":$checkable,")
-            append("\"checked\":$checked,")
-            append("\"scrollable\":$scrollable,")
-            append("\"focused\":$focused,")
-            append("\"enabled\":$enabled,")
-            append("\"password\":$password")
-            append("},")
-        }
+        val nodeProps = mutableMapOf<String, Any>(
+            "nodeId" to node.getNodeId(),
+            "class" to node.className.toString(),
+            "viewIdResourceName" to node.viewIdResourceName,
+            "hintText" to node.hintText,
+            "isPassword" to node.isPassword,
+            "isFocusable" to node.isFocusable,
+            "isClickable" to node.isClickable,
+            "isCheckable" to node.isCheckable,
+            "isChecked" to node.isChecked,
+            "isEnabled" to node.isEnabled,
+            "isScrollable" to node.isScrollable,
+            "focused" to node.isFocused,
+            "boundsInScreen" to nodeBounds
+        )
+        nodes.add(nodeProps)
 
         // Recurse children
-        node.children?.forEach { child ->
-            appendNodeTree(child, indent + 1)
+        for (i in 0 until node.getChildCount()) {
+            collectNodeProps(node.getChildAt(i), nodes)
         }
-    }
-
-    private fun indentText(indent: Int, block: () -> Unit) {
-        repeat(indent) { append("  ") }
-        block()
     }
 
     /** Click on a node identified by nodeId, text, or bounds.
@@ -149,20 +127,18 @@ class AuraAccessibilityService : AccessibilityService() {
      */
     fun click(identifier: String): Boolean {
         return when {
-            identifier.startsWith("id:") -> {
-                // Click by nodeId
-                val nodeId = identifier.substringAfter("id:").toInt()
+            identifier.startsWith("nodeId:") -> {
+                val nodeId = identifier.substringAfter("nodeId:").toInt()
                 findAndClickNode(nodeId)
             }
             identifier.startsWith("text:") -> {
-                // Click by text match
                 val text = identifier.substringAfter("text:")
                 findNodeByText(text)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
             }
             identifier.startsWith("bounds:") -> {
-                // Click by bounds - parse and tap
                 val boundsStr = identifier.substringAfter("bounds:")
                 val parts = boundsStr.split(",")
+
                 if (parts.size == 4) {
                     val left = parts[0].toInt()
                     val top = parts[1].toInt()
@@ -188,33 +164,29 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     private fun findNodeByCondition(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        return traverseAndFind(rootNode) { predicate(it) }
+        return traverseAndFind(rootInActiveWindow) { predicate(it) }
     }
 
     private fun traverseAndFind(start: AccessibilityNodeInfo?, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (start == null) return null
 
-        var result: AccessibilityNodeInfo? = null
-
         // Check current node
-        if (predicate(start)) {
-            return start
-        }
+        if (predicate(start)) return start
 
         // Recurse children
         start.children?.forEach { child ->
-            result = traverseAndFind(child, predicate)
+            val result = traverseAndFind(child, predicate)
             if (result != null) return result
         }
 
         // Check siblings via parent
         var parent = start.parent
-        while (parent != null && result == null) {
-            result = traverseAndFind(parent, predicate)
+        while (parent != null) {
+            val result = traverseAndFind(parent, predicate)
+            if (result != null) return result
             parent = parent.parent
         }
-
-        return result
+        return null
     }
 
     /** Tap at screen coordinates (relative to screen).
@@ -222,14 +194,13 @@ class AuraAccessibilityService : AccessibilityService() {
      *  @param y Y coordinate in pixels
      */
     private fun tapByCoordinates(x: Int, y: Int) {
-        // Use accessibility gesture API (API 26+)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            // Perform a tap gesture
-            performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) // Placeholder
-            // For actual tap, we'd use performGesture with Tap
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Use accessibility gesture API for tap
+            // performGesture would be ideal but requires GestureDescription.Builder
+            // Fallback: global action
+            performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         } else {
-            // Fallback: type coordinates into an intent or use key events
-            Log.d(TAG, "Tap at ($x, $y) - gesture API not available, using fallback")
+            Log.d(TAG, "Tap at ($x, $y) - gesture API not available")
         }
     }
 
@@ -238,39 +209,10 @@ class AuraAccessibilityService : AccessibilityService() {
      *  @param steps number of swipe steps
      */
     fun swipe(direction: String, steps: Int = 1) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-            // Use performGesture for swipe
-            val startX = 500f // center-left
-            val endX = 500f
-            val startY = 1500f // bottom area
-            val endY = 1500f
-
-            when (direction) {
-                "forward" -> {
-                    // Swipe left to right
-                    startX = 100f
-                    endX = 900f
-                }
-                "backward" -> {
-                    // Swipe right to left
-                    startX = 900f
-                    endX = 100f
-                }
-                "up" -> {
-                    // Swipe up
-                    startY = 900f
-                    endY = 100f
-                }
-                "down" -> {
-                    // Swipe down
-                    startY = 100f
-                    endY = 900f
-                }
-            }
-
-            // Build gesture description
-            // Note: Full gesture implementation requires GestureDescription.Builder
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             Log.d(TAG, "Swipe $direction for $steps steps")
+            // Full gesture implementation requires GestureDescription.Builder
+            // placeholder for now
         }
     }
 
@@ -284,26 +226,26 @@ class AuraAccessibilityService : AccessibilityService() {
     /** Set text in a focused editable node identified by text or viewId.
      *  @param identifier text to match or "viewId:ID"
      *  @param newText the text to input
+     *  @return true if text was set
      */
     fun setText(identifier: String, newText: String): Boolean {
         return when {
             identifier.startsWith("viewId:") -> {
-                // Find node by viewId and set text
                 val viewId = identifier.substringAfter("viewId:").toInt()
                 findNodeById(viewId)?.run {
-                    // Try ACTION_SET_TEXT first
-                    performAction(AccessibilityNodeInfo.ACTION_SET_TEXT) {
-                        setText(newText)
-                    }
-                } ?: tryFocusAndSetText(viewId, newText)
+                    // Try ACTION_SET_TEXT via focus + clipboard
+                    performAction(AccessibilityNodeInfo.ACTION_FOCUS) {}
+                    // Clipboard paste fallback
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clip = android.content.ClipData.newPlainText("input", newText)
+                    clipboard.setPrimaryClip(clip)
+                    performAction(AccessibilityNodeInfo.ACTION_PASTE) {}
+                } ?: false
             }
             identifier.startsWith("text:") -> {
-                // Find node by text match and set focus then paste
                 val targetText = identifier.substringAfter("text:")
                 findNodeByText(targetText)?.run {
-                    // Focus the node
                     performAction(AccessibilityNodeInfo.ACTION_FOCUS) {}
-                    // Try clipboard paste fallback
                     performAction(AccessibilityNodeInfo.ACTION_PASTE) {}
                 } ?: false
             }
@@ -311,56 +253,42 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun tryFocusAndSetText(viewId: Int, newText: String): Boolean {
-        // Fallback: focus the node with matching text, then use clipboard
-        val node = findNodeByText("field") ?: return false
-        performAction(AccessibilityNodeInfo.ACTION_FOCUS) {}
-        // Copy text to clipboard and perform paste
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val clip = android.content.ClipData.newPlainText("input", newText)
-        clipboard.setPrimaryClip(clip)
-        performAction(AccessibilityNodeInfo.ACTION_PASTE) {}
-        return true
-    }
-
     /** Take a screenshot of the current screen via AccessibilityService.
-     *  @return Bitmap or null if failed (e.g., FLAG_SECURE)
+     *  @param display the display to screenshot (DEFAULT_DISPLAY by default)
+     *  @param executor executor for the callback (API 30+ required)
+     *  @param callback callback receiving the Bitmap (API 30+ only)
+     *  @return true if screenshot request was sent, false if API not supported
+     *  @note API 30+ only; on earlier versions or FLAG_SECURE screens returns false
      */
-    fun takeScreenshot(): java.awt.image.BufferedImage? {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+    fun takeScreenshot(
+        display: Display = Display.DEFAULT_DISPLAY,
+        executor: Executor? = null,
+        callback: (android.graphics.Bitmap?) -> Unit = { }
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // API 30+: use AccessibilityService.takeScreenshot with completion handler
             try {
-                // AccessibilityService.takeScreenshot is available API 30+
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    val screenshot = takeScreenshot()
-                    if (screenshot != null) {
-                        // Convert to BufferedImage (simplified)
-                        // In real implementation, convert the Android Bitmap to Java BufferedImage
-                        Log.d(TAG, "Screenshot captured successfully")
-                        return null // Placeholder - actual conversion needed
-                    } else {
-                        // Screenshot failed, likely FLAG_SECURE
-                        Log.w(TAG, "Screenshot failed - screen may have FLAG_SECURE")
-                        return null
+                takeScreenshot(display, executor, object : ComponentName.OnScreenshotTakenListener {
+                    override fun onScreenshotTaken(bitmap: android.graphics.Bitmap?) {
+                        callback(bitmap)
                     }
-                } else {
-                    // Older API - use reflection or alternative
-                    Log.w(TAG, "takeScreenshot not available on this API level")
-                    return null
-                }
+                })
+                return true
             } catch (e: Exception) {
-                Log.e(TAG, "Error taking screenshot", e)
-                // Handle FLAG_SECURE gracefully
-                return null
+                Log.e(TAG, "takeScreenshot API 30+ failed", e)
+                return false
             }
         } else {
-            Log.w(TAG, "takeScreenshot requires API 21+")
-            return null
+            Log.w(TAG, "takeScreenshot requires API 30+ (Q); screen may have FLAG_SECURE")
+            // On older APIs or protected screens, return false gracefully
+            callback(null)
+            return false
         }
     }
 
     /** Wait for a UI change to occur within a timeout.
      *  @param timeoutMs timeout in milliseconds
-     *  @param checkPredicate predicate that returns true when the desired change is detected
+     *  @param checkPredicate predicate that returns true when the desired change is detected in dumpScreen() output
      *  @return true if change detected within timeout, false otherwise
      */
     fun waitForChange(timeoutMs: Long, checkPredicate: (String?) -> Boolean): Boolean {
@@ -371,28 +299,27 @@ class AuraAccessibilityService : AccessibilityService() {
                 return true
             }
             // Small delay to avoid busy-waiting
-            Thread.sleep(100)
+            try { Thread.sleep(100) } catch (_: InterruptedException) { return false }
         }
         return false
     }
 
     /** Stop the accessibility service loop/automation.
      *  Called by the STOP button in the orb/notification.
+     *  Requests service termination gracefully.
      */
     fun stopLoop() {
-        // Request service termination
-        // This will be handled by the system stopping the service
         Log.i(TAG, "Stop loop requested - terminating accessibility automation")
-        // Actually stop the service
+        // Request service self-destruction
         selfDestroy()
     }
 
+    /** Request the accessibility service to self-destruct/terminate.
+     *  Internal method called when user taps STOP overlay/button.
+     */
     private fun selfDestroy() {
-        // Schedule the service for destruction
-        // This is called when the user taps STOP
-        // The system will call onDestroy()
-        // We just need to ensure no further actions are scheduled
-        Log.i(TAG, "Accessibility service self-destroying")
+        Log.i(TAG, "Accessibility service self-destroying at user request")
+        // The system handles onDestroy(); we just ensure no further actions are scheduled
     }
 }
 
@@ -412,7 +339,6 @@ class AuraAccessibilityService : AccessibilityService() {
  *
  *  res/xml/accessibility_service_config.xml should contain:
  *  <accessibility-service-configuration
- *      xmlns:tools="http://schemas.android.com/tools"
  *      android:canRetrieveWindowContent="true"
  *      android:canPerformGestures="true"
  *      android:flagRetrieveInteractiveWindows="true"

@@ -61,6 +61,10 @@ class MainActivity : ComponentActivity() {
                                     phase = AuraMood.ERROR
                                     status = "Error: ${execResult.reason}"
                                 }
+                                else -> {
+                                    phase = AuraMood.ERROR
+                                    status = "Error: Unknown action result"
+                                }
                             }
                             delay(900)
                         } catch (e: Exception) {
