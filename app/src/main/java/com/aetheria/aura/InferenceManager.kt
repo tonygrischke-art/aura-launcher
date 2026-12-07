@@ -2,7 +2,7 @@ package com.aetheria.aura
 
 import android.content.Context
 import android.util.Log
-import com.aetheria.aura.AuraAction
+import com.aetheria.aura.actions.AuraAction
 import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipFile

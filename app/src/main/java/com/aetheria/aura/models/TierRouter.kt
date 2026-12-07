@@ -1,6 +1,6 @@
 package com.aetheria.aura.models
 
-import com.aetheria.aura.AuraAction
+import com.aetheria.aura.actions.AuraAction
 
 /** TierRouter decides which ModelTier to use for a given command.
  *  Policy:
