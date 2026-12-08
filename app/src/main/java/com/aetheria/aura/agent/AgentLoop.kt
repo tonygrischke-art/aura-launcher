@@ -3,6 +3,10 @@ package com.aetheria.aura.agent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import com.aetheria.aura.InferenceManager
 import com.aetheria.aura.accessibility.AuraAccessibilityService
 import com.aetheria.aura.actions.ActionExecutor
@@ -13,16 +17,24 @@ import com.aetheria.aura.models.ModelTier
 import com.aetheria.aura.models.TierRouter
 import com.aetheria.aura.safety.SafetyLayer
 
-/** Maximum number of steps in the agent loop before automatic abort. */
+/**
+ * Maximum number of steps in the agent loop before automatic abort.
+ */
 private const val MAX_LOOP_STEPS = 40
 
-/** Timeout per step in milliseconds (30s per step). */
+/**
+ * Timeout per step in milliseconds (30s per step).
+ */
 private const val STEP_TIMEOUT_MS = 30000L
 
-/** Number of consecutive same-screen observations before stuck/replan. */
+/**
+ * Number of consecutive same-screen observations before stuck/replan.
+ */
 private const val STUCK_DETECTION_COUNT = 5
 
-/** Result of a single agent loop iteration / the whole loop. */
+/**
+ * Result of a single agent loop iteration / the whole loop.
+ */
 sealed class LoopStepResult {
     /** The action was executed successfully and the screen changed. */
     data class Success(val description: String) : LoopStepResult()
@@ -34,12 +46,7 @@ sealed class LoopStepResult {
     data class Aborted(val reason: String) : LoopStepResult()
 }
 
-/** The main agent loop that observes, plans, acts, and verifies.
- *  Runs for a maximum of MAX_LOOP_STEPS steps with per-step timeout.
- *  Handles stuck detection and user abort requests.
- */
 object AgentLoop {
-
     private const val TAG = "AgentLoop"
 
     /** Set to true by the safety layer STOP button to abort the loop. */
@@ -47,22 +54,20 @@ object AgentLoop {
     var abortRequested: Boolean = false
 
     /** Execute the full agent loop.
-     *  @param initialCommand the user's original command string
-     *  @param ctx Android application context
-     *  @param pm PackageManager for app launching
-     *  @param modelManager for model tier management
-     *  @return LoopStepResult indicating the final outcome
+     *  Runs for a maximum of MAX_LOOP_STEPS steps with per-step timeout.
+     *  Handles stuck detection and user abort requests.
+     *  Inference runs on Dispatchers.IO to avoid blocking Main.
+     *  Must be called from a coroutine scope.
      */
-    fun runLoop(
+    suspend fun runLoop(
         initialCommand: String,
         ctx: Context,
         pm: PackageManager,
         modelManager: ModelManager
     ): LoopStepResult {
-        abortRequested = false
-        val seenScreens = mutableMapOf<String, Int>()
-        var lastScreenHash: String? = null
         var sameScreenStreak = 0
+        var lastScreenHash: String? = null
+        val seenScreens = mutableMapOf<String, Int>()
 
         for (step in 1..MAX_LOOP_STEPS) {
             if (abortRequested) {
@@ -72,7 +77,8 @@ object AgentLoop {
             Log.i(TAG, "Agent loop step $step/$MAX_LOOP_STEPS | command: ${initialCommand.take(50)}")
 
             // Observe: dump the current screen
-            val screenJson = dumpScreen()
+            val service = AuraAccessibilityService.instance
+            val screenJson = service?.dumpScreen()
             val screenHash = screenJson?.hashCode()?.toString() ?: "unknown"
 
             // Stuck detection: same screen observed repeatedly
@@ -89,8 +95,7 @@ object AgentLoop {
                 SafetyLayer.logAction(SafetyLayer.AuditLogEntry(
                     action = "stuck_detected",
                     target = "step $step",
-                    result = "escalating to SMART",
-                    success = true
+                    result = "escalating to SMART"
                 ))
                 modelManager.setPreferredTier(ModelTier.SMART)
                 sameScreenStreak = 0
@@ -108,8 +113,11 @@ object AgentLoop {
             }
 
             // Act: generate an action from the model and execute it
+            // Run inference on Dispatchers.IO to avoid blocking Main thread
             val action = try {
-                InferenceManager.generateResponse(initialCommand)
+                withContext(Dispatchers.IO) {
+                    InferenceManager.generateResponse(initialCommand)
+                }
             } catch (e: Exception) {
                 return LoopStepResult.Error("Inference unreachable: ${e.message}")
             }
@@ -135,12 +143,10 @@ object AgentLoop {
             }
 
             when (execResult) {
-                is ActionResult.Error ->
-                    return LoopStepResult.Error(execResult.reason)
+                is ActionResult.Error -> return LoopStepResult.Error(execResult.reason)
                 is ActionResult.Success -> {
                     // Verify the screen changed after a short wait
-                    val changed = waitForScreenChange(screenHash, 5000)
-                    if (changed) {
+                    if (waitForScreenChange(screenHash, 5000)) {
                         SafetyLayer.logAction(SafetyLayer.AuditLogEntry(
                             action = action.toString().take(50),
                             result = execResult.message,
@@ -168,11 +174,7 @@ object AgentLoop {
         while (System.currentTimeMillis() - start < timeoutMs) {
             val current = dumpScreen()?.hashCode()?.toString()
             if (current != null && current != previousHash) return true
-            try {
-                Thread.sleep(200)
-            } catch (_: InterruptedException) {
-                return false
-            }
+            Thread.sleep(200)
         }
         return false
     }

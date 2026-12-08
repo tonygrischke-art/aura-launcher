@@ -57,10 +57,13 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
      */
     @JvmStatic
     fun generateResponse(prompt: String): AuraAction {
-        // TODO: Actual llama.cpp runtime invocation here
-        // e.g., llama.cpp server or native library call
-        // Until then, return Unknown - do NOT parse SYSTEM_PROMPT
-        return AuraAction.Unknown
+        if (AuraPrefs.nimApiKey.isBlank()) {
+            return AuraAction.Say("Add your NVIDIA API key in Aura Settings.")
+        }
+        val key = AuraPrefs.nimApiKey
+        val model = AuraPrefs.nimModel
+        val content = NvidiaNimClient.chat(SYSTEM_PROMPT, prompt, key, model)
+        return AuraAction.parseFromModelText(content ?: "")
     }
 
     /** Load a model by its ModelInfo, returning whether it was successfully loaded.
