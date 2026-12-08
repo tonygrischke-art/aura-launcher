@@ -1,5 +1,6 @@
 package com.aetheria.aura
 
+import com.aetheria.aura.models.TierRouter
 import org.junit.Test
 import org.junit.Assert.*
 

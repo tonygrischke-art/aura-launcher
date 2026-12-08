@@ -1,5 +1,7 @@
 package com.aetheria.aura
 
+import com.aetheria.aura.ModelInfo
+import com.aetheria.aura.models.ModelCatalog
 import org.junit.Test
 import org.junit.Assert.*
 
