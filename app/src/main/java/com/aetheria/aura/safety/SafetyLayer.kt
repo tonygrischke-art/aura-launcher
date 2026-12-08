@@ -79,7 +79,7 @@ object SafetyLayer {
     data class OrbConfig(
         var showStopButton: Boolean = true,
         var opacity: Float = 0.9f,
-        var color: Int = 0xFF00E5FF
+        var color: Int = 0xFF00E5FF.toInt()
     )
 
     /** Current orb configuration. */
