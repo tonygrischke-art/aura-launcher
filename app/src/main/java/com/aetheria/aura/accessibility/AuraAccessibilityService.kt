@@ -32,14 +32,13 @@ class AuraAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // Configure service capabilities after connection establishment
-        val info = accessibilityServiceInfo
+        // Configure service capabilities after connection establishment.
+        // NOTE: canRetrieveWindowContent/canPerformGestures come from
+        // res/xml/accessibility_service_config.xml; API 36 stubs only expose
+        // FLAG_REPORT_VIEW_IDS programmatically.
+        val info = serviceInfo
         if (info != null) {
-            info.flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                AccessibilityServiceInfo.FLAG_RETRIEVE_WINDOW_CONTENT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                info.flags = info.flags or AccessibilityServiceInfo.FLAG_CAN_PERFORM_GESTURES
-            }
+            info.flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
             serviceInfo = info
             Log.i(TAG, "Accessibility service connected with flags: ${info.flags}")
         }
@@ -89,7 +88,6 @@ class AuraAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(bounds)
 
         val nodeProps = mutableMapOf<String, Any?>(
-            "nodeId" to node.nodeId,
             "class" to node.className?.toString(),
             "viewIdResourceName" to node.viewIdResourceName,
             "text" to node.text?.toString(),
@@ -107,7 +105,7 @@ class AuraAccessibilityService : AccessibilityService() {
         nodes.add(nodeProps)
 
         for (i in 0 until node.childCount) {
-            collectNodeProps(node.getChildAt(i), nodes)
+            collectNodeProps(node.getChild(i), nodes)
         }
     }
 
@@ -117,9 +115,9 @@ class AuraAccessibilityService : AccessibilityService() {
      */
     fun click(identifier: String): Boolean {
         return when {
-            identifier.startsWith("nodeId:") -> {
-                val nodeId = identifier.substringAfter("nodeId:").toLong()
-                findNodeByCondition { it.nodeId == nodeId }
+            identifier.startsWith("viewId:") -> {
+                val viewId = identifier.substringAfter("viewId:")
+                findNodeByCondition { it.viewIdResourceName == viewId }
                     ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
             }
             identifier.startsWith("text:") -> {
@@ -156,7 +154,7 @@ class AuraAccessibilityService : AccessibilityService() {
         if (start == null) return null
         if (predicate(start)) return start
         for (i in 0 until start.childCount) {
-            val result = traverseAndFind(start.getChildAt(i), predicate)
+            val result = traverseAndFind(start.getChild(i), predicate)
             if (result != null) return result
         }
         return null
