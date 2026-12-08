@@ -14,16 +14,20 @@ object AuraPrefs {
     }
 
     var nimApiKey: String
-        get() = prefs.getString(KEY_API_KEY, "") ?: ""
+        get() = prefs?.getString(KEY_API_KEY, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_API_KEY, value).apply()
+            if (prefs != null) {
+                prefs.edit().putString(KEY_API_KEY, value).apply()
+            }
         }
 
     var nimModel: String
-        get() = prefs.getString(KEY_MODEL, "meta/llama-3.1-8b-instruct") ?: "meta/llama-3.1-8b-instruct"
+        get() = prefs?.getString(KEY_MODEL, "meta/llama-3.1-8b-instruct") ?: "meta/llama-3.1-8b-instruct"
         set(value) {
-            prefs.edit().putString(KEY_MODEL, value).apply()
+            if (prefs != null) {
+                prefs.edit().putString(KEY_MODEL, value).apply()
+            }
         }
 
-    private lateinit var prefs: SharedPreferences
+    private var prefs: SharedPreferences? = null
 }
