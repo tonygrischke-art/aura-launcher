@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
                     scope.launch {
                         phase = AuraMood.THINKING
                         try {
-                            val action = withContext(Dispatchers.Default) {
+                            val action = withContext(Dispatchers.IO) {
                                 GenieXInferenceEngine.generateResponse(cmd)
                             }
                             phase = AuraMood.ACTING
