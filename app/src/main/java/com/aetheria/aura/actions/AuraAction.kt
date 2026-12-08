@@ -21,14 +21,17 @@ sealed class AuraAction {
                 val obj = JSONObject(json)
                 val args = obj.optJSONObject("args")
                 when (obj.getString("action")) {
-                    "open_app" -> OpenApp(args?.optString("target", "") ?: "")
-                    "open_url" -> OpenUrl(args?.optString("url", "") ?: "")
-                    "call" -> Call(args?.optString("phone", "") ?: "")
-                    "send_sms" -> SendSms(
-                        args?.optString("phone", "") ?: "",
-                        if (args != null && args.has("message")) args.optString("message") else null
-                    )
-                    "say" -> Say(args?.optString("text", "") ?: "")
+                    "open_app" -> args?.optString("target")?.takeIf { it.isNotBlank() }?.let { OpenApp(it) } ?: Unknown
+                    "open_url" -> args?.optString("url")?.takeIf { it.isNotBlank() }?.let { OpenUrl(it) } ?: Unknown
+                    "call" -> args?.optString("phone")?.takeIf { it.isNotBlank() }?.let { Call(it) } ?: Unknown
+                    "send_sms" -> {
+                        val phone = args?.optString("phone")?.takeIf { it.isNotBlank() }
+                        if (phone == null) Unknown else SendSms(
+                            phone,
+                            if (args != null && args.has("message")) args.optString("message") else null
+                        )
+                    }
+                    "say" -> args?.optString("text")?.takeIf { it.isNotBlank() }?.let { Say(it) } ?: Unknown
                     else -> Unknown
                 }
             } catch (e: Exception) {
