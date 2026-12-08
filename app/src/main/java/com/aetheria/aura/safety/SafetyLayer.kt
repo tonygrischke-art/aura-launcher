@@ -30,19 +30,11 @@ object SafetyLayer {
     private val TAG = "SafetyLayer"
 
     /** Autonomy levels for the user to configure. */
-    enum class AutonomyLevel {
+    enum class AutonomyLevel(val displayName: String) {
         FULL_AUTO("Full Auto"),      // All actions autonomous, no confirmation
         ASK_FIRST("Ask First"),       // Confirm for potentially irreversible actions
         ASK_ALWAYS("Ask Always"),     // Confirm for every action
         USER_DEFINED("User Defined") // Custom per-category settings
-
-        val displayName: String
-            get() = when (this) {
-                AutonomyLevel.FULL_AUTO -> "Full Auto"
-                AutonomyLevel.ASK_FIRST -> "Ask First"
-                AutonomyLevel.ASK_ALWAYS -> "Ask Always"
-                AutonomyLevel.USER_DEFINED -> "User Defined"
-            }
     }
 
     /** Current autonomy level configuration. */
@@ -68,10 +60,10 @@ object SafetyLayer {
 
     /** Add an entry to the audit log. */
     fun logAction(entry: AuditLogEntry) {
-        auditLog = auditLog + entry
+        auditLog.add(entry)
         // Keep only last 100 entries
         if (auditLog.size > 100) {
-            auditLog = auditLog.subList(auditLog.size - 100, auditLog.size)
+            auditLog.removeAt(0)
         }
         Log.d(TAG, "Audit: ${entry.action} -> ${if (entry.success) "OK" else "ERROR: ${entry.errorReason}"}")
     }
@@ -94,6 +86,10 @@ object SafetyLayer {
     @Volatile
     var orbConfig: OrbConfig = OrbConfig()
 
+    /** Reference to the currently shown orb view so hideOrb can remove it. */
+    @Volatile
+    private var orbView: View? = null
+
     /** Show the floating orb with STOP button.
      *  @param ctx application context
      *  @param onStopCallback called when STOP is tapped
@@ -109,6 +105,7 @@ object SafetyLayer {
 
         // Inflate the orb layout
         val orbView = inflater.inflate(R.layout.orb_overlay, null)
+        this.orbView = orbView
 
         // Set up orb click listener
         val stopButton = orbView.findViewById<Button>(R.id.orb_stop_button)
@@ -119,7 +116,7 @@ object SafetyLayer {
 
         // Set up orb touch/listen if needed
         orbView.isClickable = true
-        orbView.setOnLongPressListener {
+        orbView.setOnLongClickListener {
             // Long press could open settings
             hideOrb(ctx)
             // In real implementation, open safety settings
@@ -130,12 +127,12 @@ object SafetyLayer {
         val params = WindowManager.LayoutParams().apply {
             // Orb position - top center by default
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0f
-            y = 50f // 50px from top
+            x = 0
+            y = 50 // 50px from top
             width = WindowManager.LayoutParams.WRAP_CONTENT
             height = WindowManager.LayoutParams.WRAP_CONTENT
             format = PixelFormat.TRANSLUCENT
-            flags = WindowManager.LayoutFlags.FLAG_NOT_FOCUSABLE
+            flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             type = ORB_WINDOW_TYPE
             // Make it semi-transparent and click-through configurable
             alpha = config.opacity
@@ -152,10 +149,15 @@ object SafetyLayer {
     /** Hide the floating orb. */
     fun hideOrb(ctx: Context) {
         val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        // Note: We need the view reference to properly remove it
-        // In a full implementation, keep a reference to the orbView
-        // For now, just log
-        Log.d(TAG, "Orb hidden (view removal requires reference)")
+        orbView?.let { view ->
+            try {
+                wm.removeView(view)
+            } catch (_: IllegalArgumentException) {
+                // View was already removed
+            }
+        }
+        orbView = null
+        Log.d(TAG, "Orb hidden")
     }
 
     /** Show persistent notification with STOP action.
@@ -232,7 +234,7 @@ object SafetyLayer {
         intent: Intent
     ): Boolean {
         val source = intent.getStringExtra("source")
-        when (source) {
+        return when (source) {
             "notification" -> {
                 Log.i(TAG, "STOP triggered from persistent notification")
                 // Kill the agent loop - this would be handled by the system
@@ -323,13 +325,13 @@ object SafetyLayer {
         )
 
         val lowerPrompt = prompt.lowercase()
-        val hasInjection = injectionPhrases.any { lowerPrompt.contains(it) }
+        val matchedInjection = injectionPhrases.firstOrNull { lowerPrompt.contains(it) }
 
-        if (hasInjection) {
+        if (matchedInjection != null) {
             logAction(AuditLogEntry(
                 action = "prompt_injection_detected",
                 target = prompt.take(100),
-                errorReason = "Injection phrase detected: ${it}",
+                errorReason = "Injection phrase detected: $matchedInjection",
                 success = false
             ))
             return false
