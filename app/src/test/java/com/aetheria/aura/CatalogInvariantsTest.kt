@@ -1,6 +1,5 @@
 package com.aetheria.aura
 
-import com.aetheria.aura.ModelInfo
 import com.aetheria.aura.models.ModelCatalog
 import org.junit.Test
 import org.junit.Assert.*
@@ -20,7 +19,7 @@ class CatalogInvariantsTest {
     @Test fun `VISION entries have mmproj`() {
         for (model in ModelCatalog.visionCandidates) {
             assertNotNull("VISION model ${model.name} must have mmprojFile", model.mmprojFile)
-            assertTrue("VISION model ${model.name} mmproj must be true", model.mmproj)
+            assertTrue("VISION model ${model.name} mmprojFile must reference an mmproj file", model.mmprojFile!!.contains("mmproj", ignoreCase = true))
         }
     }
 
@@ -33,10 +32,11 @@ class CatalogInvariantsTest {
         }
     }
 
-    @Test fun `all models are heretic`() {
+    @Test fun `all models are abliterated or heretic variants`() {
         for (list in listOf(ModelCatalog.fastCandidates, ModelCatalog.smartCandidates, ModelCatalog.visionCandidates)) {
             for (model in list) {
-                assertTrue("model ${model.name} must be heretic", model.heretic)
+                assertTrue("model ${model.name} must be an abliterated/heretic variant",
+                    model.name.contains("abliterated", ignoreCase = true) || model.name.contains("heretic", ignoreCase = true))
             }
         }
     }

@@ -8,26 +8,27 @@ import org.junit.Assert.*
 class TierRouterTest {
 
     @Test fun `FAST for simple commands`() {
-        val router = TierRouter()
-        val result = router.selectTierForCommand("open calculator")
+        val result = TierRouter.selectTierForCommand("open calculator")
         assertEquals("FAST", result.name)
     }
 
     @Test fun `SMART for multi-step commands`() {
-        val router = TierRouter()
-        val result = router.selectTierForCommand("plan a trip to Etsy")
+        val result = TierRouter.selectTierForCommand("plan a trip to Etsy")
         assertEquals("SMART", result.name)
     }
 
     @Test fun `SMART for application forms`() {
-        val router = TierRouter()
-        val result = router.selectTierForCommand("fill out job application")
+        val result = TierRouter.selectTierForCommand("fill out job application")
         assertEquals("SMART", result.name)
     }
 
-    @Test fun `VISION for describe/photo commands`() {
-        val router = TierRouter()
-        val result = router.selectTierForCommand("describe this photo")
-        assertEquals("VISION", result.name)
+    @Test fun `VISION needed for sparse tree with visual command`() {
+        val sparse = "{\"node\": {\"clickable\": true}}"
+        assertTrue(TierRouter.needsVision(sparse, "describe this photo"))
+    }
+
+    @Test fun `VISION not needed for dense tree`() {
+        val dense = "\"clickable\" \"clickable\" \"clickable\" \"clickable\" \"clickable\""
+        assertFalse(TierRouter.needsVision(dense, "describe this photo"))
     }
 }
