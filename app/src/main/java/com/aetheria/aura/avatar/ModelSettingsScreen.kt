@@ -103,7 +103,7 @@ fun ModelSettingsScreen(
             isSelected = selectedTier == ModelTier.VISION
         ) { onTierSelected(ModelTier.VISION) }
 
-        FilledButton(onClick = {
+        Button(onClick = {
             importDialogVisible = true
             onImportModel()
         }) {

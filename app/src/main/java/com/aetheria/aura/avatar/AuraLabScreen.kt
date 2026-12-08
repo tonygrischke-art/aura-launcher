@@ -72,7 +72,7 @@ fun AuraLabScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.Gray
                     )
-                    FilledButton(onClick = {
+                    Button(onClick = {
                         val passed = test.test()
                         testResults.add(LabTestResult(
                             name = test.name,
@@ -115,7 +115,7 @@ fun AuraLabScreen(
                             )
                         }
                     }
-                    FilledButton(onClick = onBack) {
+                    Button(onClick = onBack) {
                         Text(text = "Done")
                     }
                 }

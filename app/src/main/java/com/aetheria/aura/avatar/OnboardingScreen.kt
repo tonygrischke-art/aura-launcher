@@ -118,7 +118,7 @@ fun OnboardingScreen(
                     color = Color.Gray
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                FilledButton(onClick = {
+                Button(onClick = {
                     onContinue()
                     onSkip()
                 }) {
@@ -167,7 +167,7 @@ private fun OnboardingStepCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.Gray
             )
-            FilledButton(onClick = onButton) {
+            Button(onClick = onButton) {
                 Text(text = buttonLabel)
             }
         }
