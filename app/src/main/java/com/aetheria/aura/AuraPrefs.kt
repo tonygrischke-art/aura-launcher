@@ -16,17 +16,15 @@ object AuraPrefs {
     var nimApiKey: String
         get() = prefs?.getString(KEY_API_KEY, "") ?: ""
         set(value) {
-            if (prefs != null) {
-                prefs.edit().putString(KEY_API_KEY, value).apply()
-            }
+            val p = prefs ?: return
+            p.edit().putString(KEY_API_KEY, value).apply()
         }
 
     var nimModel: String
         get() = prefs?.getString(KEY_MODEL, "meta/llama-3.1-8b-instruct") ?: "meta/llama-3.1-8b-instruct"
         set(value) {
-            if (prefs != null) {
-                prefs.edit().putString(KEY_MODEL, value).apply()
-            }
+            val p = prefs ?: return
+            p.edit().putString(KEY_MODEL, value).apply()
         }
 
     private var prefs: SharedPreferences? = null
