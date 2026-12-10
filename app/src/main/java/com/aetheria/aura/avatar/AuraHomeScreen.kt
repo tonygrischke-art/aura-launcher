@@ -49,6 +49,15 @@ fun AuraHomeScreen(
     val clock = remember(now) { SimpleDateFormat("h:mm", Locale.getDefault()).format(now) }
     val date = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
+    // Convert AuraMood to AvatarState for OrbRenderer
+    val avatarState = when (mood) {
+        AuraMood.IDLE -> AvatarState.Neutral()
+        AuraMood.LISTENING -> AvatarState.Listening(ripplePhase = 0.5f, scale = 1.1f)
+        AuraMood.THINKING -> AvatarState.Thinking(rotationDegrees = 0f, violetShift = 0.5f)
+        AuraMood.SPEAKING -> AvatarState.Speaking(mouthOpen = 0.8f, scale = 1.1f)
+        AuraMood.ERROR -> AvatarState.Error(flashPhase = 0f, dimPhase = 0f, scale = 0.8f)
+    }
+
     Column(
         modifier
             .fillMaxSize()
@@ -65,7 +74,7 @@ fun AuraHomeScreen(
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val side = minOf(maxWidth, maxHeight)
-            AuraFigure(mood, Modifier.size(side))
+            OrbRenderer(state = avatarState, modifier = Modifier.size(side))
         }
 
         if (status != null) {

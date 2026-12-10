@@ -42,7 +42,7 @@ object SafetyLayer {
     var currentAutonomy: AutonomyLevel = AutonomyLevel.ASK_FIRST
 
     /** STOP intent action - kills the agent loop instantly. */
-    private const val ACTION_STOP = "com.aetheria.aura.SAFETY_STOP"
+    const val ACTION_STOP = "com.aetheria.aura.SAFETY_STOP"
 
     /** Audit log entry for every action executed. */
     data class AuditLogEntry(

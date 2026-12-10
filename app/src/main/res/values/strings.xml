@@ -1,5 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Aura</string>
     <string name="app_name_short">Aura</string>
     <string name="accessibility_description">Aura Accessibility Service - observe and interact with on-screen elements</string>
+    <string name="settings_title">Settings</string>
+    <string name="nim_section">NVIDIA NIM</string>
+    <string name="nim_key_label">NIM API Key</string>
+    <string name="nim_key_description">Enter your NVIDIA NIM API key</string>
+    <string name="nim_save">Save</string>
+    <string name="nim_test">Test</string>
+    <string name="nim_clear">Clear</string>
+    <string name="nim_placeholder">Add your NIM key in Settings</string>
+    <string name="local_models">Local models</string>
+    <string name="model_picker">Model picker</string>
 </resources>
