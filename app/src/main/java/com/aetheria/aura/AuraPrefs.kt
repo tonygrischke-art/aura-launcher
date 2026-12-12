@@ -27,5 +27,19 @@ object AuraPrefs {
             p.edit().putString(KEY_MODEL, value).apply()
         }
 
+    var voiceEnabled: Boolean
+        get() = prefs?.getBoolean(KEY_VOICE_ENABLED, false) ?: false
+        set(value) {
+            val p = prefs ?: return
+            p.edit().putBoolean(KEY_VOICE_ENABLED, value).apply()
+        }
+
+    var wakeWordKeyword: String
+        get() = prefs?.getString(KEY_WAKE_WORD, "aura") ?: "aura"
+        set(value) {
+            val p = prefs ?: return
+            p.edit().putString(KEY_WAKE_WORD, value).apply()
+        }
+
     private var prefs: SharedPreferences? = null
 }

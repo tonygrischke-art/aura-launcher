@@ -28,27 +28,27 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Build debug APK (auto-signed with debug keystore)
+      - name: Install GitHub CLI
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg && chmod 644 /usr/share/keyrings/githubcli-archive-keyring.gpg && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages/apt stable" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null && apt-get update && apt-get install -y github-cli
+
+      - name: Build debug APK (auto-signed with debug keystore)
+        run: chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Run unit tests
-        run: |
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Publish APK to GitHub Release (tag = short commit hash)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-                  set -euo pipefail
-                  SHORT="${GITHUB_SHA::7}"
-                  TAG="aura-$SHORT"
-                  APK="app/build/outputs/apk/debug/app-debug.apk"
-                  test -f "$APK"
-                  mv "$APK" "aura-debug-$SHORT.apk"
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                    gh release upload "$TAG" "aura-debug-$SHORT.apk" --clobber
-                  else
-                    gh release create "$TAG" "aura-debug-$SHORT.apk" --target "$GITHUB_SHA" --title "Aura $SHORT" --notes "Debug build from commit $SHORT (CI-assembled, debug-signed). Asset: aura-debug-$SHORT.apk"
-                  fi
+          SHORT="${GITHUB_SHA::7}"
+          TAG="aura-$SHORT"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          mv "$APK" "aura-debug-$SHORT.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "aura-debug-$SHORT.apk" --clobber
+          else
+            gh release create "$TAG" "aura-debug-$SHORT.apk" --target "$GITHUB_SHA" --title "Aura $SHORT" --notes "Debug build from commit $SHORT (CI-assembled, debug-signed). Asset: aura-debug-$SHORT.apk"
+          fi

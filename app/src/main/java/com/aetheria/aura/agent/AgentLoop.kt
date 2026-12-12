@@ -82,6 +82,13 @@ object AgentLoop {
             val screenJson = service?.dumpScreen()
             val screenHash = screenJson?.hashCode()?.toString() ?: "unknown"
 
+        // Count clickable nodes for vision fallback
+        val clickableCount = countClickableNodes(screenJson)
+        val effectiveTier = if (clickableCount < 3) ModelTier.VISION else modelManager.getPreferredTier()
+        if (!modelManager.isTierActive(effectiveTier)) {
+            modelManager.setPreferredTier(effectiveTier)
+        }
+
             // Stuck detection: same screen observed repeatedly
             sameScreenStreak = if (screenHash == lastScreenHash) {
                 sameScreenStreak + 1
@@ -188,6 +195,47 @@ object AgentLoop {
             Thread.sleep(200)
         }
         return false
+    }
+
+    /** Count clickable nodes in screen JSON dump. */
+    private fun countClickableNodes(screenJson: String?): Int {
+        try {
+            val nodes = JSONArray(screenJson)
+            var count = 0
+            for (i in 0 until nodes.length()) {
+                val node = nodes.getJSONObject(i)
+                if (node.has("isClickable") && node.getBoolean("isClickable")) {
+                    count++
+                }
+            }
+            return count
+        } catch (e: Exception) {
+            return 0
+        }
+    }
+
+    /** Take screenshot and run vision model to detect tap coordinate. 
+     *  Returns null if vision fails or no suitable tap point found.
+     */
+    private fun takeScreenshotAndVision(screenJson: String?): android.graphics.Point? {
+        try {
+            // Take screenshot via accessibility service
+            val result = AuraAccessibilityService.instance?.takeScreenshot()
+            // In a full implementation, would pass to vision model
+            // For now return null to indicate vision not yet integrated
+            return null
+        } catch (e: Exception) {
+            Log.w(TAG, "Vision screenshot failed: ${e.message}")
+            return null
+        }
+    }
+
+    /** Tap at coordinates returned from vision model. */
+    private fun tapByVisionCoordinates(coord: android.graphics.Point?) {
+        if (coord != null) {
+            val service = AuraAccessibilityService.instance
+            service?.tapByCoordinates("bounds:${coord.x},${coord.y},${coord.x + 10},${coord.y + 10}")
+        }
     }
 
     /** Abort the loop at the next step boundary. Called from the STOP orb/notification. */
