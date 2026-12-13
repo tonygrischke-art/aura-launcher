@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,9 +32,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import com.aetheria.aura.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun AuraHomeScreen(
@@ -43,6 +49,8 @@ fun AuraHomeScreen(
     onMic: () -> Unit,
     status: String?,
     modifier: Modifier = Modifier,
+    onGearClicked: () -> Unit = {},
+    messages: List<Pair<Boolean, String>> = emptyList(),
 ) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
@@ -59,13 +67,52 @@ fun AuraHomeScreen(
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(28.dp))
-        Text(clock, color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Thin)
-        Text(date, color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
+        // App bar with gear button at top right
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .background(Color.Black)
+                .align(Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("chat-1", color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp)
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.1f))
+                    .clickable { onGearClicked() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⚙", color = AuraColors.Cyan, fontSize = 24.sp)
+            }
+            Spacer(Modifier.width(16.dp))
+        }
 
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth, maxHeight)
-            AuraFigure(mood, Modifier.size(side))
+        if (messages.isEmpty()) {
+            Text(clock, color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Thin)
+            Text(date, color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AuraOrb(mood, Modifier.size(minOf(maxWidth, maxHeight)))
+            }
+        } else {
+            AuraOrb(mood, Modifier.size(96.dp))
+            val list = rememberLazyListState()
+            LaunchedEffect(messages.size) { list.animateScrollToItem(messages.size - 1) }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+                items(messages) { m ->
+                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        contentAlignment = if (m.first) Alignment.CenterEnd else Alignment.CenterStart) {
+                        Text(m.second, color = Color.White, fontSize = 15.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (m.first) Color(0xFF123A44) else Color(0xFF14181F))
+                                .padding(12.dp))
+                    }
+                }
+            }
         }
 
         if (status != null) {
@@ -74,7 +121,7 @@ fun AuraHomeScreen(
         }
 
         Row(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFF14181F))
@@ -101,7 +148,7 @@ fun AuraHomeScreen(
                 }
             )
             Box(
-                Modifier
+                modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(AuraColors.Cyan.copy(alpha = 0.18f))

@@ -1,62 +1,57 @@
 package com.aetheria.aura
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
 import org.json.JSONObject
 
 object NvidiaNimClient {
-    fun parseChatCompletion(json: String): String? {
-        try {
-            val obj = JSONObject(json)
-            val choices = obj.getJSONArray("choices")
-            if (choices.length() == 0) return null
-            val choice = choices.getJSONObject(0)
-            val msg = choice.getJSONObject("message")
-            return msg.getString("content")
+    fun parseChatCompletion(json: String): String? = try {
+        val msg = JSONObject(json).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+        if (msg.isNull("content")) null else msg.getString("content")
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun message(role: String, content: String) =
+        JSONObject().put("role", role).put("content", content)
+
+    /** Returns HTTP code and body. */
+    private fun post(messages: JSONArray, apiKey: String, model: String): Pair<Int, String> {
+        val conn = URL("https://integrate.api.nvidia.com/v1/chat/completions").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.doOutput = true
+        conn.connectTimeout = 15000
+        conn.readTimeout = 90000
+        val body = JSONObject().put("model", model.trim()).put("messages", messages).put("max_tokens", 2048)
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code == 200) conn.inputStream else conn.errorStream
+        return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+    }
+
+    /** Chat with history (true = user). Always returns text to show, including errors. */
+    fun ask(history: List<Pair<Boolean, String>>, apiKey: String, model: String): String {
+        if (apiKey.isBlank()) return "No API key yet. Tap the gear, paste it and Save."
+        return try {
+            val messages = JSONArray().put(message("system",
+                "You are Aura, a phone assistant. Answer briefly. You cannot control the screen yet, so never claim you did."))
+            history.forEach { messages.put(message(if (it.first) "user" else "assistant", it.second)) }
+            val (code, text) = post(messages, apiKey, model)
+            if (code != 200) "NVIDIA error $code: ${text.take(300)}"
+            else parseChatCompletion(text) ?: "NVIDIA sent an empty reply"
         } catch (e: Exception) {
-            return null
+            "Connection failed: ${e.message}"
         }
     }
 
-    fun chat(system: String, user: String, apiKey: String, model: String): String? {
-        return try {
-            val url = URL("https://integrate.api.nvidia.com/v1/chat/completions")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Authorization", "Bearer $apiKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setDoOutput(true)
-            conn.connectTimeout = 15000
-            conn.readTimeout = 30000
-
-            val body = JSONObject().apply {
-                put("model", model)
-                put("messages", listOf(
-                    JSONObject().apply { put("role", "system"); put("content", system) },
-                    JSONObject().apply { put("role", "user"); put("content", user) }
-                ))
-                put("temperature", 0)
-                put("max_tokens", 200)
-            }
-
-            val os = conn.outputStream
-            os.write(body.toString().toByteArray(java.nio.charset.StandardCharsets.UTF_8))
-            os.flush()
-            os.close()
-
-            if (conn.responseCode != 200) return null
-
-            val rd = BufferedReader(
-                InputStreamReader(conn.inputStream, java.nio.charset.StandardCharsets.UTF_8)
-            )
-            val response = rd.use { it.readText() }
-            rd.close()
-
-            parseChatCompletion(response)
-        } catch (e: Exception) {
-            null
-        }
+    fun chat(system: String, user: String, apiKey: String, model: String): String? = try {
+        val messages = JSONArray().put(message("system", system)).put(message("user", user))
+        val (code, text) = post(messages, apiKey, model)
+        if (code == 200) parseChatCompletion(text) else null
+    } catch (e: Exception) {
+        null
     }
 }

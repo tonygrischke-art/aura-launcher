@@ -21,7 +21,7 @@ object AuraPrefs {
         }
 
     var nimModel: String
-        get() = prefs?.getString(KEY_MODEL, "meta/llama-3.1-8b-instruct") ?: "meta/llama-3.1-8b-instruct"
+        get() = prefs?.getString(KEY_MODEL, "nvidia/nemotron-3.5-lightning-30b-a3b") ?: "nvidia/nemotron-3.5-lightning-30b-a3b"
         set(value) {
             val p = prefs ?: return
             p.edit().putString(KEY_MODEL, value).apply()
