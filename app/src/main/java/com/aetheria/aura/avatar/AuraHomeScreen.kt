@@ -76,7 +76,7 @@ fun AuraHomeScreen(
                 .align(Alignment.End),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("chat-1", color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp)
+            Text("chat-3", color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier

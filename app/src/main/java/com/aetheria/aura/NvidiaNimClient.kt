@@ -37,7 +37,7 @@ object NvidiaNimClient {
         if (apiKey.isBlank()) return "No API key yet. Tap the gear, paste it and Save."
         return try {
             val messages = JSONArray().put(message("system",
-                "You are Aura, a phone assistant. Answer briefly. You cannot control the screen yet, so never claim you did."))
+                "You are Aura, a phone assistant. Answer briefly. You cannot text, call, open apps or control the phone. Never say you did; say it was not done."))
             history.forEach { messages.put(message(if (it.first) "user" else "assistant", it.second)) }
             val (code, text) = post(messages, apiKey, model)
             if (code != 200) "NVIDIA error $code: ${text.take(300)}"

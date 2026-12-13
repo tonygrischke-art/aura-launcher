@@ -1,0 +1,125 @@
+package com.aetheria.aura
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract.CommonDataKinds.Phone
+
+/** Commands done on the phone. run() returns null when the text should go to chat. */
+object Commands {
+    private var pendingText: String? = null
+
+    fun run(a: Activity, raw: String): String? = try {
+        handle(a, raw.trim().replace(Regex("^(hey )?aura[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))
+    } catch (e: Exception) {
+        "That failed: ${e.message}"
+    }
+
+    private fun find(p: String, c: String) = Regex(p, RegexOption.IGNORE_CASE).find(c)?.groupValues
+
+    private fun handle(a: Activity, c: String): String? {
+        pendingText?.let { who ->
+            pendingText = null
+            return if (c.equals("cancel", true)) "Cancelled" else sms(a, who, c)
+        }
+        val start = "^(?:send (?:a )?(?:text|message) to|text|message)\\s+"
+        find(start + "(.+?)\\s+(?:and say|and tell (?:her|him|them)|that says|saying|say)\\s+(.+)$", c)
+            ?.let { return sms(a, it[1], it[2]) }
+        find(start + "(.+)$", c)?.let { return plainText(a, it[1].trim()) }
+        find("^call\\s+(.+)$", c)?.let { m ->
+            return withNumber(a, m[1]) { name, number ->
+                a.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))))
+                "Dialer open for $name. Tap call."
+            }
+        }
+        find("\\b(?:go to|visit|pull up)\\s+(?:the )?(?:website )?(.+)$", c)?.let { m ->
+            return web(a, m[1], c.contains("chrome", true))
+        }
+        find("^(?:open|launch)(?: up)?\\s+(.+)$", c)?.let { m ->
+            return if (Regex("(\\.| dot )(com|org|net|gov|edu|io)\\b", RegexOption.IGNORE_CASE).containsMatchIn(m[1]))
+                web(a, m[1], false) else app(a, m[1])
+        }
+        return null
+    }
+
+    /** "text Alisha what the hell": work out which leading words are the contact. */
+    private fun plainText(a: Activity, rest: String): String {
+        val w = rest.split(Regex("\\s+"))
+        if (w.size > 1) {
+            if (w[0].count { it.isDigit() } >= 7) return sms(a, w[0], w.drop(1).joinToString(" "))
+            if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+                return "Allow contacts, then ask me again. Nothing was sent."
+            }
+            if (!isContact(a, rest)) {
+                for (n in minOf(3, w.size - 1) downTo 1) {
+                    val name = w.take(n).joinToString(" ")
+                    if (isContact(a, name)) return sms(a, name, w.drop(n).joinToString(" "))
+                }
+                return "No contact called ${w[0]}. Nothing was sent."
+            }
+        }
+        pendingText = rest
+        return "What should the text to $rest say?"
+    }
+
+    private fun isContact(a: Activity, name: String): Boolean =
+        a.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME),
+            Phone.DISPLAY_NAME + " LIKE ?", arrayOf("$name%"), null)?.use {
+            var found = false
+            while (it.moveToNext()) {
+                val d = it.getString(0)
+                if (d.equals(name, true) || d.startsWith("$name ", true)) found = true
+            }
+            found
+        } ?: false
+
+    private fun web(a: Activity, target: String, chrome: Boolean): String {
+        val t = target.replace(Regex(" dot ", RegexOption.IGNORE_CASE), ".").trim()
+        val isSite = Regex("\\.(com|org|net|gov|edu|io)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        val url = if (isSite) "https://" + t.replace(Regex("^https?://"), "").replace(" ", "")
+            else "https://www.google.com/search?q=" + Uri.encode(t)
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        if (chrome) i.setPackage("com.android.chrome")
+        a.startActivity(i)
+        return "Opening $url"
+    }
+
+    private fun app(a: Activity, name: String): String {
+        val pm = a.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+        val hit = apps.firstOrNull { it.first.equals(name, true) }
+            ?: apps.firstOrNull { it.first.contains(name, true) }
+            ?: return "I can't find an app called $name"
+        val i = pm.getLaunchIntentForPackage(hit.second) ?: return "I can't open ${hit.first}"
+        a.startActivity(i)
+        return "Opening ${hit.first}"
+    }
+
+    private fun sms(a: Activity, who: String, body: String): String = withNumber(a, who) { name, number ->
+        a.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).putExtra("sms_body", body))
+        "Text to $name is ready. Tap send."
+    }
+
+    private fun withNumber(a: Activity, who: String, use: (String, String) -> String): String {
+        if (who.count { it.isDigit() } >= 7) return use(who, who)
+        if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+            return "Allow contacts, then ask me again. Nothing was sent."
+        }
+        val rows = mutableListOf<Triple<String, String, Int>>()
+        a.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
+            Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%$who%"), null)?.use {
+            while (it.moveToNext()) rows.add(Triple(it.getString(0), it.getString(1), it.getInt(2)))
+        }
+        val exact = rows.filter { it.first.equals(who, true) }.ifEmpty { rows }
+        if (exact.isEmpty()) return "No contact called $who. Nothing was sent."
+        val names = exact.map { it.first }.distinct()
+        if (names.size > 1) return "Which one: ${names.joinToString()}? Say the full name. Nothing was sent."
+        val pick = exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
+        return use(pick.first, pick.second)
+    }
+}

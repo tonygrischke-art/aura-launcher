@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
                     input = ""
                     status = null
                     messages.add(true to cmd)
-                    val opened = openApp(cmd)
+                    val opened = Commands.run(this@MainActivity, cmd)
                     if (opened != null) {
                         messages.add(false to opened)
                         return
