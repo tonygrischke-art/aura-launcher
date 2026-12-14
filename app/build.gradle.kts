@@ -19,11 +19,14 @@ android {
 
     defaultConfig {
         applicationId = "com.aetheria.aura"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-aura"
+        versionCode = 8
+        versionName = "0.1.0-aura-Chat8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -46,9 +49,20 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    // Unit tests touch android.util.Log; return defaults instead of "not mocked" errors.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
+        // QNN/LiteRT .so files must be extracted to nativeLibraryDir at install time,
+        // not loaded directly from the APK.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE,LICENSE.txt,NOTICE,NOTICE.txt}"
         }
@@ -82,6 +96,13 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
+
+    // NPU/LiteRT LM runtime (served from local maven mirror in settings.gradle.kts)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.3.0")
+    implementation("com.qualcomm.qti:qnn-runtime:2.51.0")
+    // Transitive deps of litertlm-android (from its POM)
+    implementation("com.google.code.gson:gson:2.14.0")
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")

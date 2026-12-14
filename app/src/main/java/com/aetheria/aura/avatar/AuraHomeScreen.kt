@@ -1,5 +1,6 @@
 package com.aetheria.aura.avatar
 
+import com.aetheria.aura.BuildConfig
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,7 +77,7 @@ fun AuraHomeScreen(
                 .align(Alignment.End),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("chat-3", color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp)
+            Text(BuildConfig.VERSION_NAME, color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier

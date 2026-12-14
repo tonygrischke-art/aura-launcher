@@ -43,6 +43,11 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="36">
 
+        <!-- Needed by the QNN/HTP stack on SM8850; all optional so install never hard-fails. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -2,6 +2,7 @@ package com.aetheria.aura
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -15,15 +16,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.avatar.AuraMood
+import com.aetheria.aura.actions.AuraAction
 import com.aetheria.aura.avatar.NvidiaSettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AuraPrefs.init(this)
+
+        // NPU model lives in app-private storage; it is pushed there once from the
+        // staging copy (not bundled in the APK — bundling added 1.3 GB to every build).
+        val modelAbsolutePath = File(filesDir, GenieXInferenceEngine.NPU_MODEL_FILE_NAME).absolutePath
+        
         setContent {
             AuraTheme {
                 var input by remember { mutableStateOf("") }
@@ -46,10 +54,18 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     busy = true
-                    val history = messages.takeLast(10).toList()
                     scope.launch {
+                        val nativeLibDir = applicationInfo.nativeLibraryDir
+                        Log.i(GenieXInferenceEngine.NPU_TAG, "Native lib dir: $nativeLibDir")
+                        Log.i(GenieXInferenceEngine.NPU_TAG, "Model absolute path: $modelAbsolutePath")
+                        // Real NPU inference off the main thread. No CPU/GPU/NIM fallback:
+                        // any failure shows the full stack trace in chat and logcat.
                         val reply = withContext(Dispatchers.IO) {
-                            NvidiaNimClient.ask(history, AuraPrefs.nimApiKey, AuraPrefs.nimModel)
+                            try {
+                                GenieXInferenceEngine.runNpuInference(nativeLibDir, modelAbsolutePath, cmd)
+                            } catch (t: Throwable) {
+                                "NPU ERROR: ${Log.getStackTraceString(t)}"
+                            }
                         }
                         messages.add(false to reply)
                         busy = false
@@ -98,20 +114,21 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Handles "open X" on the phone. Returns null if it is not that command. */
-    private fun openApp(cmd: String): String? {
-        val m = Regex("^(?:open|launch)\\s+(.+?)[.!]?$", RegexOption.IGNORE_CASE).find(cmd) ?: return null
-        val name = m.groupValues[1].trim()
-        val apps = packageManager.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
-        val hit = apps.firstOrNull { it.first.equals(name, true) }
-            ?: apps.firstOrNull { it.first.contains(name, true) }
-            ?: return "I can't find an app called $name"
-        val intent = packageManager.getLaunchIntentForPackage(hit.second) ?: return "I can't open ${hit.first}"
-        startActivity(intent)
-        return "Opening ${hit.first}"
+        private fun openApp(cmd: String): String? {
+            val m = Regex("^(?:open|launch)\\s+(.+?)[.!]?$", RegexOption.IGNORE_CASE).find(cmd) ?: return null
+            val name = m.groupValues[1].trim()
+            val apps = packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+            val hit = apps.firstOrNull { it.first.equals(name, true) }
+                ?: apps.firstOrNull { it.first.contains(name, true) }
+                ?: return "I can't find an app called $name"
+            val intent = packageManager.getLaunchIntentForPackage(hit.second) ?: return "I can't open ${hit.first}"
+            startActivity(intent)
+            return "Opening ${hit.first}"
+        }
+
     }
-}
 
 @Composable
 fun AuraTheme(content: @Composable () -> Unit) {
