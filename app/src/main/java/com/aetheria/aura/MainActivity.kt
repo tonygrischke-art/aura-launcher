@@ -50,14 +50,27 @@ class MainActivity : ComponentActivity() {
                     status = null
                     messages.add(ChatMessage(fromUser = true, text = cmd))
 
-                    // A pending "text Alice" is waiting for the message body: handle it
-                    // locally instead of sending it to the model.
+                    // A pending "text Alice" is waiting for the message body: the body is
+                    // the message text, not a command, so it is handled locally.
                     if (Commands.hasPendingText()) {
                         val body = Commands.run(this@MainActivity, cmd)
                         if (body != null) {
                             messages.add(ChatMessage(fromUser = false, text = body))
                             return
                         }
+                    }
+
+                    // Code-first routing: a command the code can parse is run here and
+                    // never reaches the model. Everything else is conversation and goes
+                    // to the chat model, which is never asked to produce an action.
+                    when (val routed = CommandRouter.route(cmd)) {
+                        is RoutedCommand.Local -> {
+                            val out = CommandRouter.run(this@MainActivity, routed)
+                            Log.i(GenieXInferenceEngine.NPU_TAG, "local command: ${routed.kind} '${routed.target}' -> $out")
+                            messages.add(ChatMessage(fromUser = false, text = out))
+                            return
+                        }
+                        RoutedCommand.Chat -> Unit
                     }
 
                     busy = true
@@ -81,14 +94,18 @@ class MainActivity : ComponentActivity() {
                             when (result) {
                                 is GenieXInferenceEngine.NpuResult.Chat ->
                                     // Plain conversation: show the model's text answer.
-                                    messages.add(ChatMessage(fromUser = false, text = result.text))
+                                    // Never show an empty bubble: say so plainly instead.
+                                    messages.add(ChatMessage(
+                                        fromUser = false,
+                                        text = result.text.ifBlank { "(the model returned no text)" }
+                                    ))
                                 is GenieXInferenceEngine.NpuResult.Action -> {
-                                    // A device command: run it. The JSON is never shown.
+                                    // Unreachable in Chat12: the model is never asked for an
+                                    // action. Kept so an unexpected action is still run and
+                                    // reported honestly rather than silently dropped.
                                     val act = result.action
                                     val msg = when (act) {
-                                        // "say" is the model's spoken answer: show the text.
                                         is AuraAction.Say -> act.text
-                                        // "text Alice" with no body yet: ask for the body.
                                         is AuraAction.SendSms -> {
                                             if (act.message.isNullOrBlank()) {
                                                 Commands.promptForText(act.phoneNumber)
@@ -98,7 +115,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                         else -> Commands.execute(this@MainActivity, act)
                                     }
-                                    messages.add(ChatMessage(fromUser = false, text = msg))
+                                    messages.add(ChatMessage(
+                                        fromUser = false,
+                                        text = msg.ifBlank { "The action did not report a result." }
+                                    ))
                                 }
                             }
                         }

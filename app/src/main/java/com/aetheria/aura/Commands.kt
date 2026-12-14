@@ -107,6 +107,34 @@ object Commands {
             found
         } ?: false
 
+    /**
+     * "text Alice" or "text Alice what to say".
+     *
+     * Works out which leading words are the contact (against the contacts list) and
+     * sends the rest as the body. When the contact is unambiguous but there is no
+     * body, asks for the body in the next message.
+     */
+    fun smsOrAsk(a: Activity, rest: String): String = plainText(a, rest.trim())
+
+    /** Open an app by label (or package name). Used by the code-first command router. */
+    fun openApp(a: Activity, name: String): String = app(a, name.trim())
+
+    /** Open a URL (or a web search for a non-URL term). Used by the code-first command router. */
+    fun openUrl(a: Activity, target: String): String = web(a, target.trim(), false)
+
+    /** Open the dialer for a contact name or number. Used by the code-first command router. */
+    fun call(a: Activity, who: String): String {
+        val w = who.trim()
+        if (w.isEmpty()) return "Who should I call?"
+        return withNumber(a, w) { name, number ->
+            a.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))))
+            "Dialer open for $name. Tap call."
+        }
+    }
+
+    /** Open a prefilled SMS for a contact name or number. The user taps send. */
+    fun sendSms(a: Activity, who: String, body: String): String = sms(a, who.trim(), body)
+
     private fun web(a: Activity, target: String, chrome: Boolean): String {
         val t = target.replace(Regex(" dot ", RegexOption.IGNORE_CASE), ".").trim()
         val isSite = Regex("\\.(com|org|net|gov|edu|io)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
@@ -122,7 +150,11 @@ object Commands {
         val pm = a.packageManager
         val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+        // Exact label first, then a label that starts with the requested word
+        // ("maps" -> "Maps", "camera" -> "Camera"), then a loose contains match.
         val hit = apps.firstOrNull { it.first.equals(name, true) }
+            ?: apps.firstOrNull { it.first.equals(name, true) || it.first.startsWith("$name ", true) }
+            ?: apps.firstOrNull { it.first.startsWith(name, true) }
             ?: apps.firstOrNull { it.first.contains(name, true) }
             ?: return "I can't find an app called $name"
         val i = pm.getLaunchIntentForPackage(hit.second) ?: return "I can't open ${hit.first}"

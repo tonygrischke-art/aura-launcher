@@ -46,24 +46,10 @@ Return EXACTLY one JSON object with no prose and no markdown fences:
 The action must be one of: open_app, open_url, call, send_sms, say, unknown.
 If the command cannot be expressed as one of these, use {"action":"unknown","args":{}}."""
 
-    /** Action contract: the model answers with one JSON action object. */
-    const val ACTION_SYSTEM_PROMPT = """You are Aura, an on-device Android assistant.
-You turn a user message into ONE JSON action object.
-Reply with EXACTLY one JSON object, no prose, no markdown fences.
-Allowed actions:
-{"action":"open_app","args":{"target":"<app name>"}}
-{"action":"open_url","args":{"url":"<url>"}}
-{"action":"call","args":{"phone":"<name or number>"}}
-{"action":"send_sms","args":{"phone":"<name or number>","message":"<text>"}}
-{"action":"say","args":{"text":"<reply>"}}
-{"action":"unknown","args":{}}
-Use {"action":"unknown","args":{}} when the message is plain conversation, a question, or anything you cannot execute as an action.
-Examples:
-User: open YouTube -> {"action":"open_app","args":{"target":"YouTube"}}
-User: what is the capital of France -> {"action":"unknown","args":{}}
-"""
-
-    /** Chat contract: the model answers with plain conversational text. */
+    /** Chat contract: the model answers with plain conversational text.
+     *  Action commands ("open ...", "text ...") are parsed and run in code
+     *  (see CommandRouter) and never reach the model, so the model is only
+     *  asked to talk. */
     const val CHAT_SYSTEM_PROMPT = """You are Aura, a friendly on-device Android assistant.
 Answer the user directly with plain conversational text.
 Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
@@ -71,7 +57,6 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
 
     private var npuEngine: Engine? = null
     private var npuConversation: Conversation? = null
-    private var npuChatConversation: Conversation? = null
 
     @Volatile
     var lastNpuError: String? = null
@@ -163,18 +148,12 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             Log.i(NPU_TAG, "Engine initialized in $initMs ms (isInitialized=${e.isInitialized()})")
 
             val conv = e.createConversation(
-                ConversationConfig(systemInstruction = Contents.of(ACTION_SYSTEM_PROMPT))
-            )
-            Log.i(NPU_TAG, "Action conversation created (alive=${conv.isAlive})")
-
-            val chatConv = e.createConversation(
                 ConversationConfig(systemInstruction = Contents.of(CHAT_SYSTEM_PROMPT))
             )
-            Log.i(NPU_TAG, "Chat conversation created (alive=${chatConv.isAlive})")
+            Log.i(NPU_TAG, "Chat conversation created (alive=${conv.isAlive})")
 
             npuEngine = e
             npuConversation = conv
-            npuChatConversation = chatConv
             lastNpuError = null
             return initMs
         } catch (t: Throwable) {
@@ -195,11 +174,12 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
     }
 
     /**
-     * Run one turn on the NPU engine (initializes lazily if needed).
+     * Run one chat turn on the NPU engine (initializes lazily if needed).
      *
-     * The action conversation answers first. If it returns a usable action, that is the
-     * result. If it returns "unknown", the message was plain conversation, so the chat
-     * conversation answers it with plain text.
+     * This is the ONLY path to the model: the model is asked to talk, never to
+     * produce an action. Device commands ("open ...", "text ...") are parsed and
+     * run in code by CommandRouter before they get here, so plain conversation
+     * cannot turn into an invented action.
      *
      * Must be called off the main thread.
      * @throws Throwable on any failure; full trace logged to AURA_NPU.
@@ -214,12 +194,12 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             }
             val conv = npuConversation ?: error("Conversation unavailable after init")
 
-            // The model has a 1280-token KV cache (ekv1280). Once a conversation's
+            // The model has a 1280-token KV cache (ekv1280). Once the conversation's
             // history gets close to that, recycle the conversation (the Engine stays
             // loaded, so no model reload).
             if (conv.getTokenCount() > CONTEXT_TOKEN_LIMIT) {
-                Log.i(NPU_TAG, "action conversation at ${conv.getTokenCount()} tokens, recycling")
-                recycleActionConversation()
+                Log.i(NPU_TAG, "chat conversation at ${conv.getTokenCount()} tokens, recycling")
+                recycleChatConversation()
             }
             val conv2 = npuConversation ?: error("Conversation unavailable after recycle")
 
@@ -242,29 +222,8 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             lastNpuStats = buildStats(bench, wallMs)
             Log.i(NPU_TAG, "stats: $lastNpuStats")
 
-            val action = AuraAction.parseFromModelText(reply)
-            if (action != AuraAction.Unknown) {
-                Log.i(NPU_TAG, "action: $action")
-                lastNpuError = null
-                return NpuResult.Action(action)
-            }
-
-            // "unknown" means plain conversation: ask the chat conversation instead.
-            Log.i(NPU_TAG, "action=unknown, falling back to chat conversation")
-            val chatConv = npuChatConversation ?: error("Chat conversation unavailable after init")
-            if (chatConv.getTokenCount() > CONTEXT_TOKEN_LIMIT) {
-                Log.i(NPU_TAG, "chat conversation at ${chatConv.getTokenCount()} tokens, recycling")
-                recycleChatConversation()
-            }
-            val chatConv2 = npuChatConversation ?: error("Chat conversation unavailable after recycle")
-            val chatStartNs = System.nanoTime()
-            val chatMessage = chatConv2.sendMessage(prompt)
-            val chatWallMs = (System.nanoTime() - chatStartNs) / 1_000_000
-            val chatText = extractText(chatMessage.contents)
-            Log.i(NPU_TAG, "Chat reply: $chatText")
-            Log.i(NPU_TAG, "chat sendMessage done in $chatWallMs ms")
             lastNpuError = null
-            return NpuResult.Chat(chatText)
+            return NpuResult.Chat(reply)
         } catch (t: Throwable) {
             lastNpuError = Log.getStackTraceString(t)
             Log.e(NPU_TAG, "runNpuTurn FAILED", t)
@@ -283,29 +242,15 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
         }.joinToString("\n")
             .ifBlank { contents.toString() }
 
-    /** Recycle the action conversation, keeping the Engine loaded. */
-    private fun recycleActionConversation() {
-        val e = npuEngine ?: return
-        try {
-            npuConversation?.close()
-        } catch (t: Throwable) {
-            Log.w(NPU_TAG, "action conversation close failed", t)
-        }
-        npuConversation = e.createConversation(
-            ConversationConfig(systemInstruction = Contents.of(ACTION_SYSTEM_PROMPT))
-        )
-        Log.i(NPU_TAG, "Action conversation recycled (engine still loaded)")
-    }
-
     /** Recycle the chat conversation, keeping the Engine loaded. */
     private fun recycleChatConversation() {
         val e = npuEngine ?: return
         try {
-            npuChatConversation?.close()
+            npuConversation?.close()
         } catch (t: Throwable) {
             Log.w(NPU_TAG, "chat conversation close failed", t)
         }
-        npuChatConversation = e.createConversation(
+        npuConversation = e.createConversation(
             ConversationConfig(systemInstruction = Contents.of(CHAT_SYSTEM_PROMPT))
         )
         Log.i(NPU_TAG, "Chat conversation recycled (engine still loaded)")
@@ -354,17 +299,11 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             Log.w(NPU_TAG, "conversation close failed", t)
         }
         try {
-            npuChatConversation?.close()
-        } catch (t: Throwable) {
-            Log.w(NPU_TAG, "chat conversation close failed", t)
-        }
-        try {
             npuEngine?.close()
         } catch (t: Throwable) {
             Log.w(NPU_TAG, "engine close failed", t)
         }
         npuConversation = null
-        npuChatConversation = null
         npuEngine = null
     }
 }
