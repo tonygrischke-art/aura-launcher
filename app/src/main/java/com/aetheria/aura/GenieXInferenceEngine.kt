@@ -3,6 +3,7 @@ package com.aetheria.aura
 import android.util.Log
 import com.aetheria.aura.actions.AuraAction
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.BenchmarkInfo
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
@@ -10,6 +11,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.benchmark
 
 /** GenieXInferenceEngine – the core inference engine for Aura.
  *
@@ -38,6 +40,7 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
 
     private var npuEngine: Engine? = null
     private var npuConversation: Conversation? = null
+    private val benchmarkStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     var lastNpuError: String? = null
@@ -150,19 +153,25 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             val message = conv.sendMessage(prompt)
             val wallMs = (System.nanoTime() - startNs) / 1_000_000
 
-            val bench = conv.getBenchmarkInfo()
-            Log.i(
-                NPU_TAG,
-                "sendMessage done in $wallMs ms; " +
-                    "init=${bench.initTimeInSecond}s " +
-                    "ttft=${bench.timeToFirstTokenInSecond}s " +
-                    "prefill=${bench.lastPrefillTokenCount}tok@${bench.lastPrefillTokensPerSecond}tok/s " +
-                    "decode=${bench.lastDecodeTokenCount}tok@${bench.lastDecodeTokensPerSecond}tok/s"
-            )
-
+            // Extract the reply BEFORE asking for benchmark info: the SDK only enables
+            // benchmark metrics on engines created with BenchmarkParams, and that call
+            // throws otherwise. A missing metric must never discard a real reply.
             val reply = extractText(message.contents)
             Log.i(NPU_TAG, "Reply: $reply")
+            Log.i(NPU_TAG, "sendMessage done in $wallMs ms")
+
+            val bench = try {
+                conv.getBenchmarkInfo()
+            } catch (t: Throwable) {
+                Log.w(NPU_TAG, "conversation benchmark info unavailable: ${t.message}")
+                null
+            }
+            if (bench != null) {
+                logBench(bench)
+            }
+
             lastNpuError = null
+            maybeRunBenchmarkAsync(nativeLibDir, modelAbsolutePath)
             return reply
         } catch (t: Throwable) {
             lastNpuError = Log.getStackTraceString(t)
@@ -181,6 +190,43 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             }
         }.joinToString("\n")
             .ifBlank { contents.toString() }
+
+    private fun logBench(b: BenchmarkInfo) {
+        Log.i(
+            NPU_TAG,
+            "bench init=${b.initTimeInSecond}s " +
+                "ttft=${b.timeToFirstTokenInSecond}s " +
+                "prefill=${b.lastPrefillTokenCount}tok@${b.lastPrefillTokensPerSecond}tok/s " +
+                "decode=${b.lastDecodeTokenCount}tok@${b.lastDecodeTokensPerSecond}tok/s"
+        )
+    }
+
+    /**
+     * The SDK only reports benchmark metrics on engines created with BenchmarkParams,
+     * which happens inside the SDK's own benchmark() helper (nativeCreateBenchmark).
+     * Run it once in the background on the NPU backend so we get real init / TTFT /
+     * prefill / decode numbers without touching the live conversation.
+     */
+    @OptIn(ExperimentalApi::class)
+    private fun maybeRunBenchmarkAsync(nativeLibDir: String, modelAbsolutePath: String) {
+        if (!benchmarkStarted.compareAndSet(false, true)) return
+        Thread {
+            try {
+                Log.i(NPU_TAG, "benchmark: starting SDK benchmark on NPU backend")
+                val info = benchmark(
+                    modelPath = modelAbsolutePath,
+                    backend = Backend.NPU(nativeLibraryDir = nativeLibDir),
+                    prefillTokens = 128,
+                    decodeTokens = 32,
+                    cacheDir = null,
+                    prompt = "hi"
+                )
+                logBench(info)
+            } catch (t: Throwable) {
+                Log.e(NPU_TAG, "benchmark FAILED", t)
+            }
+        }.apply { name = "aura-npu-benchmark" }.start()
+    }
 
     /** Close the NPU engine and conversation. Safe to call multiple times. */
     @JvmStatic
