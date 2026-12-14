@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -106,11 +107,13 @@ fun AuraHomeScreen(
                 items(messages) { m ->
                     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         contentAlignment = if (m.first) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Text(m.second, color = Color.White, fontSize = 15.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (m.first) Color(0xFF123A44) else Color(0xFF14181F))
-                                .padding(12.dp))
+                        SelectionContainer {
+                            Text(m.second, color = Color.White, fontSize = 15.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (m.first) Color(0xFF123A44) else Color(0xFF14181F))
+                                    .padding(12.dp))
+                        }
                     }
                 }
             }

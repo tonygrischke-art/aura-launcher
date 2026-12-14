@@ -3,6 +3,8 @@ package com.aetheria.aura
 import android.util.Log
 import com.aetheria.aura.actions.AuraAction
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -25,8 +27,8 @@ object GenieXInferenceEngine {
     const val NPU_TAG = "AURA_NPU"
     private const val TAG = "GenieXInferenceEngine"
 
-    /** NPU model compiled for SM8850 (contains qnn_partition_* graphs, arch=81). */
-    const val NPU_MODEL_FILE_NAME = "LFM2.5-VL-1.6B-Extract_Qualcomm_SM8850.litertlm"
+    /** NPU model compiled for SM8850 (litert-community/Gemma3-1B-IT, q4, ekv1280). */
+    const val NPU_MODEL_FILE_NAME = "Gemma3-1B-IT_q4_ekv1280_sm8850.litertlm"
 
     const val SYSTEM_PROMPT = """You are Aura, an on-device Android assistant.
 Return EXACTLY one JSON object with no prose and no markdown fences:
@@ -36,7 +38,6 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
 
     private var npuEngine: Engine? = null
     private var npuConversation: Conversation? = null
-    private var npuSystemPromptSent = false
 
     @Volatile
     var lastNpuError: String? = null
@@ -99,11 +100,10 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             }
             Log.i(NPU_TAG, "initNpuBackend: modelSize=${modelFile.length()}")
 
+            // Text-only Gemma3-1B model: NPU backend only, no vision/audio backends.
             val config = EngineConfig(
                 modelPath = modelAbsolutePath,
-                backend = Backend.NPU(nativeLibraryDir = nativeLibDir),
-                visionBackend = Backend.GPU(),
-                audioBackend = Backend.CPU()
+                backend = Backend.NPU(nativeLibraryDir = nativeLibDir)
             )
 
             val startNs = System.nanoTime()
@@ -114,12 +114,13 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             val initMs = (System.nanoTime() - startNs) / 1_000_000
             Log.i(NPU_TAG, "Engine initialized in $initMs ms (isInitialized=${e.isInitialized()})")
 
-            val conv = e.createConversation(ConversationConfig())
+            val conv = e.createConversation(
+                ConversationConfig(systemInstruction = Contents.of(SYSTEM_PROMPT))
+            )
             Log.i(NPU_TAG, "Conversation created (alive=${conv.isAlive})")
 
             npuEngine = e
             npuConversation = conv
-            npuSystemPromptSent = false
             lastNpuError = null
             return initMs
         } catch (t: Throwable) {
@@ -145,15 +146,8 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             }
             val conv = npuConversation ?: error("Conversation unavailable after init")
 
-            val text = if (!npuSystemPromptSent) {
-                npuSystemPromptSent = true
-                "$SYSTEM_PROMPT\n\nUser: $prompt"
-            } else {
-                prompt
-            }
-
             val startNs = System.nanoTime()
-            val message = conv.sendMessage(text)
+            val message = conv.sendMessage(prompt)
             val wallMs = (System.nanoTime() - startNs) / 1_000_000
 
             val bench = conv.getBenchmarkInfo()
@@ -166,7 +160,7 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
                     "decode=${bench.lastDecodeTokenCount}tok@${bench.lastDecodeTokensPerSecond}tok/s"
             )
 
-            val reply = message.contents.toString()
+            val reply = extractText(message.contents)
             Log.i(NPU_TAG, "Reply: $reply")
             lastNpuError = null
             return reply
@@ -176,6 +170,17 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             throw t
         }
     }
+
+    /** Extract the plain-text parts of a LiteRT-LM reply. */
+    @JvmStatic
+    private fun extractText(contents: Contents): String =
+        contents.contents.mapNotNull { c ->
+            when (c) {
+                is Content.Text -> c.text
+                else -> null
+            }
+        }.joinToString("\n")
+            .ifBlank { contents.toString() }
 
     /** Close the NPU engine and conversation. Safe to call multiple times. */
     @JvmStatic
@@ -197,7 +202,6 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
         }
         npuConversation = null
         npuEngine = null
-        npuSystemPromptSent = false
     }
 }
 
