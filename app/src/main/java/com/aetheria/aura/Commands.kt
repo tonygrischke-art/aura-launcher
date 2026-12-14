@@ -6,10 +6,41 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import com.aetheria.aura.actions.ActionExecutor
+import com.aetheria.aura.actions.ActionResult
+import com.aetheria.aura.actions.AuraAction
 
 /** Commands done on the phone. run() returns null when the text should go to chat. */
 object Commands {
     private var pendingText: String? = null
+
+    /** True when the last command asked for a message body ("text Alice" -> waiting). */
+    fun hasPendingText(): Boolean = pendingText != null
+
+    /** Ask for the body of a text message to [who]; the next message is the body. */
+    fun promptForText(who: String): String {
+        pendingText = who
+        return "What should the text to $who say?"
+    }
+
+    /**
+     * Execute a model-produced action. Contact names are resolved to phone numbers
+     * (with the READ_CONTACTS permission flow) before the action runs.
+     */
+    fun execute(a: Activity, action: AuraAction): String = when (action) {
+        is AuraAction.Call -> withNumber(a, action.phoneNumber) { _, number ->
+            describe(ActionExecutor.execute(a, AuraAction.Call(number)))
+        }
+        is AuraAction.SendSms -> withNumber(a, action.phoneNumber) { _, number ->
+            describe(ActionExecutor.execute(a, AuraAction.SendSms(number, action.message)))
+        }
+        else -> describe(ActionExecutor.execute(a, action))
+    }
+
+    private fun describe(result: ActionResult): String = when (result) {
+        is ActionResult.Success -> result.message ?: "Done"
+        is ActionResult.Error -> result.reason
+    }
 
     fun run(a: Activity, raw: String): String? = try {
         handle(a, raw.trim().replace(Regex("^(hey )?aura[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))

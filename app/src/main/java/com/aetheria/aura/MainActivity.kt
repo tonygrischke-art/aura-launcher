@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.avatar.AuraMood
+import com.aetheria.aura.avatar.ChatMessage
 import com.aetheria.aura.actions.AuraAction
 import com.aetheria.aura.avatar.NvidiaSettingsScreen
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 var busy by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf<String?>(null) }
                 var showSettings by remember { mutableStateOf(false) }
-                val messages = remember { mutableStateListOf<Pair<Boolean, String>>() }
+                val messages = remember { mutableStateListOf<ChatMessage>() }
                 val scope = rememberCoroutineScope()
 
                 fun submit() {
@@ -47,12 +48,18 @@ class MainActivity : ComponentActivity() {
                     if (cmd.isEmpty() || busy) return
                     input = ""
                     status = null
-                    messages.add(true to cmd)
-                    val opened = Commands.run(this@MainActivity, cmd)
-                    if (opened != null) {
-                        messages.add(false to opened)
-                        return
+                    messages.add(ChatMessage(fromUser = true, text = cmd))
+
+                    // A pending "text Alice" is waiting for the message body: handle it
+                    // locally instead of sending it to the model.
+                    if (Commands.hasPendingText()) {
+                        val body = Commands.run(this@MainActivity, cmd)
+                        if (body != null) {
+                            messages.add(ChatMessage(fromUser = false, text = body))
+                            return
+                        }
                     }
+
                     busy = true
                     scope.launch {
                         val nativeLibDir = applicationInfo.nativeLibraryDir
@@ -60,17 +67,44 @@ class MainActivity : ComponentActivity() {
                         Log.i(GenieXInferenceEngine.NPU_TAG, "Model absolute path: $modelAbsolutePath")
                         // Real NPU inference off the main thread. No CPU/GPU/NIM fallback:
                         // any failure shows the full stack trace in chat and logcat.
-                        val reply = withContext(Dispatchers.IO) {
+                        val result = withContext(Dispatchers.IO) {
                             try {
-                                GenieXInferenceEngine.runNpuInference(nativeLibDir, modelAbsolutePath, cmd)
+                                GenieXInferenceEngine.runNpuTurn(nativeLibDir, modelAbsolutePath, cmd)
                             } catch (t: Throwable) {
-                                "NPU ERROR: ${Log.getStackTraceString(t)}"
+                                null
                             }
                         }
-                        // Reply first, then the backend + timing line underneath it.
-                        messages.add(false to reply)
+                        if (result == null) {
+                            val trace = GenieXInferenceEngine.lastNpuError ?: "unknown error"
+                            messages.add(ChatMessage(fromUser = false, text = "NPU ERROR: $trace"))
+                        } else {
+                            when (result) {
+                                is GenieXInferenceEngine.NpuResult.Chat ->
+                                    // Plain conversation: show the model's text answer.
+                                    messages.add(ChatMessage(fromUser = false, text = result.text))
+                                is GenieXInferenceEngine.NpuResult.Action -> {
+                                    // A device command: run it. The JSON is never shown.
+                                    val act = result.action
+                                    val msg = when (act) {
+                                        // "say" is the model's spoken answer: show the text.
+                                        is AuraAction.Say -> act.text
+                                        // "text Alice" with no body yet: ask for the body.
+                                        is AuraAction.SendSms -> {
+                                            if (act.message.isNullOrBlank()) {
+                                                Commands.promptForText(act.phoneNumber)
+                                            } else {
+                                                Commands.execute(this@MainActivity, act)
+                                            }
+                                        }
+                                        else -> Commands.execute(this@MainActivity, act)
+                                    }
+                                    messages.add(ChatMessage(fromUser = false, text = msg))
+                                }
+                            }
+                        }
+                        // Backend + timing line underneath the reply, one small line.
                         GenieXInferenceEngine.lastNpuStats?.let { stats ->
-                            messages.add(false to stats)
+                            messages.add(ChatMessage(fromUser = false, text = stats, isStats = true))
                         }
                         busy = false
                     }

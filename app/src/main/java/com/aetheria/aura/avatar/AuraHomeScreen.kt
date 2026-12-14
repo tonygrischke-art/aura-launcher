@@ -41,6 +41,14 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** One line in the chat transcript. */
+data class ChatMessage(
+    val fromUser: Boolean,
+    val text: String,
+    /** True for the small backend/timing line under a reply. */
+    val isStats: Boolean = false
+)
+
 @Composable
 fun AuraHomeScreen(
     mood: AuraMood,
@@ -52,7 +60,7 @@ fun AuraHomeScreen(
     status: String?,
     modifier: Modifier = Modifier,
     onGearClicked: () -> Unit = {},
-    messages: List<Pair<Boolean, String>> = emptyList(),
+    messages: List<ChatMessage> = emptyList(),
 ) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
@@ -105,14 +113,28 @@ fun AuraHomeScreen(
             LaunchedEffect(messages.size) { list.animateScrollToItem(messages.size - 1) }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
                 items(messages) { m ->
-                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        contentAlignment = if (m.first) Alignment.CenterEnd else Alignment.CenterStart) {
-                        SelectionContainer {
-                            Text(m.second, color = Color.White, fontSize = 15.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (m.first) Color(0xFF123A44) else Color(0xFF14181F))
-                                    .padding(12.dp))
+                    if (m.isStats) {
+                        // One small line under the reply: backend + timings.
+                        Box(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                            SelectionContainer {
+                                Text(
+                                    m.text,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            contentAlignment = if (m.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
+                            SelectionContainer {
+                                Text(m.text, color = Color.White, fontSize = 15.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (m.fromUser) Color(0xFF123A44) else Color(0xFF14181F))
+                                        .padding(12.dp))
+                            }
                         }
                     }
                 }
