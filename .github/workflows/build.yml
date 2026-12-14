@@ -2,7 +2,7 @@ name: Build and Release Debug APK
 
 on:
   push:
-    branches: [main, wip/phase1-4]
+    branches: [main, wip/phase1-4, npu-inference-test]
   workflow_dispatch: {}
 
 permissions:

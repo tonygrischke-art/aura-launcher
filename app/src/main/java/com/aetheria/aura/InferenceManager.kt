@@ -73,7 +73,10 @@ object InferenceManager {
         }
         return try {
             ZipFile(bundle).use { zip ->
-                val entry = zip.entries().asSequence().firstOrNull { it.name.endsWith("metadata.json") }
+                // Exact name or a single path suffix: a loose endsWith("metadata.json")
+                // would also match e.g. "not-metadata.json" or "xmetadata.json".
+                val entry = zip.entries().asSequence()
+                    .firstOrNull { it.name == "metadata.json" || it.name.endsWith("/metadata.json") }
                 if (entry == null) {
                     Log.w(TAG, "metadata.json not found in bundle")
                     null

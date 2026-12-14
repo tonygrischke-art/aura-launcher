@@ -31,7 +31,21 @@ class MainActivity : ComponentActivity() {
 
         // NPU model lives in app-private storage; it is pushed there once from the
         // staging copy (not bundled in the APK — bundling added 1.3 GB to every build).
-        val modelAbsolutePath = File(filesDir, GenieXInferenceEngine.NPU_MODEL_FILE_NAME).absolutePath
+        //
+        // The model file name can be overridden by writing filesDir/model_name.txt.
+        // That is how the P4 bake-off points the same build at a different NPU model
+        // without a rebuild. When the file is absent the default is used.
+        val modelFileName = runCatching {
+            val f = File(filesDir, "model_name.txt")
+            if (f.exists() && f.readText().trim().isNotEmpty()) f.readText().trim()
+            else GenieXInferenceEngine.NPU_MODEL_FILE_NAME
+        }.getOrDefault(GenieXInferenceEngine.NPU_MODEL_FILE_NAME)
+        Log.i(GenieXInferenceEngine.NPU_TAG, "Model file name: $modelFileName")
+        val modelAbsolutePath = File(filesDir, modelFileName).absolutePath
+
+        // A prompt can be handed to the app from the shell for scripted runs
+        // (the P4 bake-off): am start -n com.aetheria.aura/.MainActivity --es prompt "hi"
+        val startupPrompt = intent?.getStringExtra("prompt")
         
         setContent {
             AuraTheme {
@@ -75,6 +89,28 @@ class MainActivity : ComponentActivity() {
 
                     busy = true
                     scope.launch {
+                        // A GenieX/QAIRT model (Qwen3-VL-4B) that finished importing and
+                        // loading on the NPU takes the turn. The LiteRT-LM engine is not
+                        // started in that case, so only one large model is ever resident.
+                        val gx = com.aetheria.aura.geniex.InferenceManager.getInstance(this@MainActivity)
+                        if (gx.isLocalAvailable()) {
+                            Log.i(GenieXInferenceEngine.NPU_TAG, "chat via GenieX: ${gx.getActiveModelId()} on ${gx.getActiveBackend()}/${gx.getActiveComputeUnit()}")
+                            Log.i(GenieXInferenceEngine.NPU_TAG, "PROMPT_SENT: $cmd")
+                            val r = gx.generateResponse(cmd)
+                            Log.i(GenieXInferenceEngine.NPU_TAG, "RAW_OUTPUT: ${r.text}")
+                            messages.add(ChatMessage(
+                                fromUser = false,
+                                text = r.text.ifBlank { "(the model returned no text)" }
+                            ))
+                            messages.add(ChatMessage(
+                                fromUser = false,
+                                isStats = true,
+                                text = "GenieX ${r.backend}/${r.computeUnit} · ${r.tokensGenerated} tok · " +
+                                    "ttft ${r.ttftMs}ms · ${"%.1f".format(r.tokensPerSec)} tok/s · ${r.latencyMs}ms"
+                            ))
+                            busy = false
+                            return@launch
+                        }
                         val nativeLibDir = applicationInfo.nativeLibraryDir
                         Log.i(GenieXInferenceEngine.NPU_TAG, "Native lib dir: $nativeLibDir")
                         Log.i(GenieXInferenceEngine.NPU_TAG, "Model absolute path: $modelAbsolutePath")
@@ -134,6 +170,17 @@ class MainActivity : ComponentActivity() {
                     val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
                     if (said != null) {
                         input = said
+                        submit()
+                    }
+                }
+
+                // A prompt handed in by the shell (P4 bake-off) is submitted once the
+                // first frame is up. It goes through the same submit() path as a
+                // typed prompt, so the routing and logging are identical.
+                LaunchedEffect(startupPrompt) {
+                    val p = startupPrompt?.trim().orEmpty()
+                    if (p.isNotEmpty()) {
+                        input = p
                         submit()
                     }
                 }

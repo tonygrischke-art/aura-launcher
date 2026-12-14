@@ -1,4 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URL
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("com.android.application")
@@ -21,8 +25,8 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.1.0-aura-Chat12"
+        versionCode = 13
+        versionName = "0.1.0-aura-Chat13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -75,6 +79,44 @@ kotlin {
     }
 }
 
+// GenieX SDK AAR with the QNN libraries that duplicate com.qualcomm.qti:qnn-runtime
+// stripped out. geniex-android bundles its own QAIRT libs; without this AGP fails with
+// "2 files found with path 'lib/arm64-v8a/libQnnHtp.so'", and when it does not fail the
+// wrong QAIRT build can win. Both engines therefore share the proven qnn-runtime:2.51.0
+// libs. Done in the build script so a local Termux build and CI resolve identically.
+val geniexVersion = "0.12.0"
+val geniexDir = File(rootProject.projectDir, "build/geniex")
+val geniexAar = File(geniexDir, "geniex-android-$geniexVersion-nodup.aar")
+val qnnDuplicates = setOf(
+    "libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so",
+    "libQnnHtpV79Skel.so", "libQnnHtpV79Stub.so",
+    "libQnnHtpV81Skel.so", "libQnnHtpV81Stub.so"
+)
+if (!geniexAar.exists()) {
+    geniexDir.mkdirs()
+    val original = File(geniexDir, "geniex-android-$geniexVersion.aar")
+    if (!original.exists()) {
+        val url = "https://repo1.maven.org/maven2/com/qualcomm/qti/geniex-android/" +
+            "$geniexVersion/geniex-android-$geniexVersion.aar"
+        logger.lifecycle("Downloading $url")
+        original.outputStream().use { out ->
+            URL(url).openStream().use { it.copyTo(out) }
+        }
+    }
+    ZipFile(original).use { zin ->
+        ZipOutputStream(geniexAar.outputStream()).use { zout ->
+            zin.entries().asSequence()
+                .filter { File(it.name).name !in qnnDuplicates }
+                .forEach { e ->
+                    zout.putNextEntry(ZipEntry(e.name))
+                    if (!e.isDirectory) zin.getInputStream(e).use { it.copyTo(zout) }
+                    zout.closeEntry()
+                }
+        }
+    }
+    logger.lifecycle("Stripped ${qnnDuplicates.size} duplicate QNN libs -> $geniexAar")
+}
+
 dependencies {
     // Compose BOM
     val composeBom = platform("androidx.compose:compose-bom:$composeBomVersion")
@@ -103,6 +145,12 @@ dependencies {
     implementation("com.qualcomm.qti:qnn-runtime:2.51.0")
     // Transitive deps of litertlm-android (from its POM)
     implementation("com.google.code.gson:gson:2.14.0")
+
+    // GenieX SDK (Qualcomm AI Engine Direct / QAIRT + llama.cpp) for the Qwen3-VL-4B
+    // QAIRT bundle. AAR prepared above with duplicate QNN libs removed.
+    implementation(files(geniexAar))
+    implementation("com.jakewharton.timber:timber:5.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")
