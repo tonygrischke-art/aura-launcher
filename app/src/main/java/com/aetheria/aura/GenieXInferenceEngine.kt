@@ -11,7 +11,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
-import com.google.ai.edge.litertlm.benchmark
+import com.google.ai.edge.litertlm.ExperimentalFlags
 
 /** GenieXInferenceEngine – the core inference engine for Aura.
  *
@@ -40,10 +40,14 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
 
     private var npuEngine: Engine? = null
     private var npuConversation: Conversation? = null
-    private val benchmarkStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     var lastNpuError: String? = null
+        private set
+
+    /** Backend + timing line for the last successful NPU reply. */
+    @Volatile
+    var lastNpuStats: String? = null
         private set
 
     /** Generate a response via the NVIDIA NIM backend (agent-loop path). */
@@ -86,6 +90,7 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
      */
     @JvmStatic
     @Synchronized
+    @OptIn(ExperimentalApi::class)
     fun initNpuBackend(nativeLibDir: String, modelAbsolutePath: String): Long {
         npuConversation?.let { existing ->
             if (existing.isAlive) {
@@ -108,6 +113,14 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
                 modelPath = modelAbsolutePath,
                 backend = Backend.NPU(nativeLibraryDir = nativeLibDir)
             )
+
+            // BenchmarkParams must be set BEFORE the Engine is constructed: the SDK reads
+            // ExperimentalFlags.enableBenchmark inside the Engine constructor and passes
+            // it to nativeCreateEngine. Without it, Conversation.getBenchmarkInfo() throws
+            // "Benchmark is not enabled. Please make sure the BenchmarkParams is set in
+            // the EngineSettings." and the run fails after the reply was produced.
+            ExperimentalFlags.enableBenchmark = true
+            Log.i(NPU_TAG, "ExperimentalFlags.enableBenchmark=${ExperimentalFlags.enableBenchmark}")
 
             val startNs = System.nanoTime()
             val e = Engine(config)
@@ -153,9 +166,8 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
             val message = conv.sendMessage(prompt)
             val wallMs = (System.nanoTime() - startNs) / 1_000_000
 
-            // Extract the reply BEFORE asking for benchmark info: the SDK only enables
-            // benchmark metrics on engines created with BenchmarkParams, and that call
-            // throws otherwise. A missing metric must never discard a real reply.
+            // Extract the reply BEFORE asking for benchmark info: a stats failure must
+            // never hide a real reply.
             val reply = extractText(message.contents)
             Log.i(NPU_TAG, "Reply: $reply")
             Log.i(NPU_TAG, "sendMessage done in $wallMs ms")
@@ -166,12 +178,10 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
                 Log.w(NPU_TAG, "conversation benchmark info unavailable: ${t.message}")
                 null
             }
-            if (bench != null) {
-                logBench(bench)
-            }
+            lastNpuStats = buildStats(bench, wallMs)
+            Log.i(NPU_TAG, "stats: $lastNpuStats")
 
             lastNpuError = null
-            maybeRunBenchmarkAsync(nativeLibDir, modelAbsolutePath)
             return reply
         } catch (t: Throwable) {
             lastNpuError = Log.getStackTraceString(t)
@@ -191,41 +201,22 @@ If the command cannot be expressed as one of these, use {"action":"unknown","arg
         }.joinToString("\n")
             .ifBlank { contents.toString() }
 
-    private fun logBench(b: BenchmarkInfo) {
-        Log.i(
-            NPU_TAG,
-            "bench init=${b.initTimeInSecond}s " +
-                "ttft=${b.timeToFirstTokenInSecond}s " +
-                "prefill=${b.lastPrefillTokenCount}tok@${b.lastPrefillTokensPerSecond}tok/s " +
-                "decode=${b.lastDecodeTokenCount}tok@${b.lastDecodeTokensPerSecond}tok/s"
-        )
-    }
-
     /**
-     * The SDK only reports benchmark metrics on engines created with BenchmarkParams,
-     * which happens inside the SDK's own benchmark() helper (nativeCreateBenchmark).
-     * Run it once in the background on the NPU backend so we get real init / TTFT /
-     * prefill / decode numbers without touching the live conversation.
+     * Human-readable backend + timing line shown under the reply in chat.
+     * Uses the SDK benchmark metrics when they are available; a missing metric
+     * degrades the line, it never fails the reply.
      */
-    @OptIn(ExperimentalApi::class)
-    private fun maybeRunBenchmarkAsync(nativeLibDir: String, modelAbsolutePath: String) {
-        if (!benchmarkStarted.compareAndSet(false, true)) return
-        Thread {
-            try {
-                Log.i(NPU_TAG, "benchmark: starting SDK benchmark on NPU backend")
-                val info = benchmark(
-                    modelPath = modelAbsolutePath,
-                    backend = Backend.NPU(nativeLibraryDir = nativeLibDir),
-                    prefillTokens = 128,
-                    decodeTokens = 32,
-                    cacheDir = null,
-                    prompt = "hi"
-                )
-                logBench(info)
-            } catch (t: Throwable) {
-                Log.e(NPU_TAG, "benchmark FAILED", t)
-            }
-        }.apply { name = "aura-npu-benchmark" }.start()
+    private fun buildStats(bench: BenchmarkInfo?, wallMs: Long): String {
+        val sb = StringBuilder()
+        sb.append("backend=Qualcomm NPU (QNN/HTP)")
+        if (bench != null) {
+            sb.append(" | init=${bench.initTimeInSecond}s")
+            sb.append(" | ttft=${bench.timeToFirstTokenInSecond}s")
+            sb.append(" | prefill=${bench.lastPrefillTokenCount}tok @ ${bench.lastPrefillTokensPerSecond} tok/s")
+            sb.append(" | decode=${bench.lastDecodeTokenCount}tok @ ${bench.lastDecodeTokensPerSecond} tok/s")
+        }
+        sb.append(" | total=${wallMs}ms")
+        return sb.toString()
     }
 
     /** Close the NPU engine and conversation. Safe to call multiple times. */

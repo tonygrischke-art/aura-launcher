@@ -67,7 +67,11 @@ class MainActivity : ComponentActivity() {
                                 "NPU ERROR: ${Log.getStackTraceString(t)}"
                             }
                         }
+                        // Reply first, then the backend + timing line underneath it.
                         messages.add(false to reply)
+                        GenieXInferenceEngine.lastNpuStats?.let { stats ->
+                            messages.add(false to stats)
+                        }
                         busy = false
                     }
                 }
