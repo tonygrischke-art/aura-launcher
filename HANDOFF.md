@@ -1,7 +1,8 @@
 # Aura handoff
 
 Branch: npu-inference-test
-Current build: Chat17 / versionCode 17 / versionName 0.1.0-aura-Chat17 (source only; not built)
+Current build: Chat17 / versionCode 17 / versionName 0.1.0-aura-Chat17
+Source commit: 87c258a27a95c31341e529bd66dd0f08065b838f
 Selected model: LFM3-Omni-2B_Qualcomm_SM8850.litertlm
 Model source: litert-community/LFM3-Omni-2B-LiteRT
 Model page SHA-256: cd6b2e007fa2299bed309010f01e494c65dd41fdf53e2fc975ec1b192fb22426
@@ -18,7 +19,7 @@ DONE
 
 IN PROGRESS
 - Model download and local checksum verification.
-- Source diff review; GitHub CI has not run for Chat17.
+- Source diff review and commit are done; GitHub CI run 49456938674 is in progress.
 
 NEXT
 1. Verify downloaded model size and SHA-256 against the model page.
@@ -26,5 +27,5 @@ NEXT
 3. After green CI, download the CI APK, stage the verified model in app-private storage, install Chat17, and test hi / open settings / call me Tony.
 4. Capture raw NPU backend, load time, TTFT, tok/s, and VmHWM evidence.
 
-CI run: not started
-APK: not built
+CI run: 49456938674 (in progress) https://github.com/tonygrischke-art/aura-launcher/actions/runs/49456938674
+APK: CI build in progress
