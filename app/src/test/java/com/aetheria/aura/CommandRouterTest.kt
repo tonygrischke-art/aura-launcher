@@ -79,6 +79,14 @@ class CommandRouterTest {
     }
 
     @Test
+    fun callMeTonyIsNeverDialCommand() {
+        assertTrue(CommandRouter.route("call me Tony") is RoutedCommand.Chat)
+        assertTrue(CommandRouter.route("Call me Tony") is RoutedCommand.Chat)
+        assertTrue(CommandRouter.route("call me later") is RoutedCommand.Chat)
+        assertEquals(RoutedCommand.Local.Kind.CALL, kind("call Tony"))
+    }
+
+    @Test
     fun greetingPrefixIsStripped() {
         assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("aura open camera"))
         assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("hey aura open camera"))

@@ -69,6 +69,12 @@ object CommandRouter {
         match("^(?:send (?:a )?(?:text|message) to|text|message)\\s+(.+)$")
             ?.let { rest -> return RoutedCommand.Local(RoutedCommand.Local.Kind.SMS, rest) }
 
+        // "call me Tony" is a name request, never a request to dial a contact.
+        // The engine independently blocks a model tool call for this phrasing too.
+        if (Regex("^call\\s+me\\b", RegexOption.IGNORE_CASE).containsMatchIn(c)) {
+            return RoutedCommand.Chat
+        }
+
         // "call Alice"
         match("^call\\s+(.+)$")
             ?.let { who -> return RoutedCommand.Local(RoutedCommand.Local.Kind.CALL, who) }

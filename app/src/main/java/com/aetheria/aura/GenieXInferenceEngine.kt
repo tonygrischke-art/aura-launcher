@@ -12,6 +12,9 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.tool
 
 /** GenieXInferenceEngine – the core inference engine for Aura.
  *
@@ -34,11 +37,11 @@ object GenieXInferenceEngine {
     const val NPU_TAG = "AURA_NPU"
     private const val TAG = "GenieXInferenceEngine"
 
-    /** The model's KV cache holds 1280 tokens; recycle a conversation before it overflows. */
-    private const val CONTEXT_TOKEN_LIMIT = 1000
+    /** LFM3 Omni has a 4096-token context; recycle before it overflows. */
+    private const val CONTEXT_TOKEN_LIMIT = 3500
 
-    /** NPU model compiled for SM8850 (litert-community/Gemma3-1B-IT, q4, ekv1280). */
-    const val NPU_MODEL_FILE_NAME = "Gemma3-1B-IT_q4_ekv1280_sm8850.litertlm"
+    /** LFM3 Omni 2B, AOT-compiled for SM8850; only text input is wired here. */
+    const val NPU_MODEL_FILE_NAME = "LFM3-Omni-2B_Qualcomm_SM8850.litertlm"
 
     const val SYSTEM_PROMPT = """You are Aura, an on-device Android assistant.
 Return EXACTLY one JSON object with no prose and no markdown fences:
@@ -46,14 +49,22 @@ Return EXACTLY one JSON object with no prose and no markdown fences:
 The action must be one of: open_app, open_url, call, send_sms, say, unknown.
 If the command cannot be expressed as one of these, use {"action":"unknown","args":{}}."""
 
-    /** Chat contract: the model answers with plain conversational text.
-     *  Action commands ("open ...", "text ...") are parsed and run in code
-     *  (see CommandRouter) and never reach the model, so the model is only
-     *  asked to talk. */
+    /** Plain chat plus one manually validated device-action tool. */
     const val CHAT_SYSTEM_PROMPT = """You are Aura, a friendly on-device Android assistant.
-Answer the user directly with plain conversational text.
-Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
+Answer ordinary conversation directly with plain text, in one or two short sentences.
+Use the device_action tool only for an explicit request to open an app or URL, call a contact, or prepare a text message.
+Never use a tool for "call me ..." name requests or for ordinary conversation. No JSON prose or markdown fences.
 """
+
+    /** The SDK exposes the tool call; Aura validates and executes it in MainActivity. */
+    private val deviceActionTool = object : OpenApiTool {
+        override fun getToolDescriptionJsonString(): String = """
+{"name":"device_action","description":"Request a validated Android device action. Use only for an explicit action request, never for conversation or a 'call me <name>' name request.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["open_app","open_url","call","send_sms"]},"target":{"type":"string","description":"App label, URL, contact name, or phone number"},"message":{"type":"string","description":"Optional SMS body; the user always taps send"}},"required":["action","target"]}}
+        """.trimIndent()
+
+        override fun execute(paramsJsonString: String): String =
+            """{"status":"manual_validation_required"}"""
+    }
 
     private var npuEngine: Engine? = null
     private var npuConversation: Conversation? = null
@@ -125,7 +136,7 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             }
             Log.i(NPU_TAG, "initNpuBackend: modelSize=${modelFile.length()}")
 
-            // Text-only Gemma3-1B model: NPU backend only, no vision/audio backends.
+            // Chat17 wires text only: NPU decoder, no vision/audio backend configuration.
             val config = EngineConfig(
                 modelPath = modelAbsolutePath,
                 backend = Backend.NPU(nativeLibraryDir = nativeLibDir)
@@ -147,9 +158,7 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             val initMs = (System.nanoTime() - startNs) / 1_000_000
             Log.i(NPU_TAG, "Engine initialized in $initMs ms (isInitialized=${e.isInitialized()})")
 
-            val conv = e.createConversation(
-                ConversationConfig(systemInstruction = Contents.of(CHAT_SYSTEM_PROMPT))
-            )
+            val conv = newConversation(e)
             Log.i(NPU_TAG, "Chat conversation created (alive=${conv.isAlive})")
 
             npuEngine = e
@@ -163,6 +172,15 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             throw t
         }
     }
+
+    @OptIn(ExperimentalApi::class)
+    private fun newConversation(e: Engine): Conversation = e.createConversation(
+        ConversationConfig(
+            systemInstruction = Contents.of(CHAT_SYSTEM_PROMPT),
+            tools = listOf(tool(deviceActionTool)),
+            automaticToolCalling = false
+        )
+    )
 
     /** Result of one NPU turn: either an action to run, or a plain text answer. */
     sealed class NpuResult {
@@ -194,9 +212,8 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             }
             val conv = npuConversation ?: error("Conversation unavailable after init")
 
-            // The model has a 1280-token KV cache (ekv1280). Once the conversation's
-            // history gets close to that, recycle the conversation (the Engine stays
-            // loaded, so no model reload).
+            // Once the conversation approaches the model context, recycle it.
+            // The Engine stays loaded, so this does not reload the model.
             if (conv.getTokenCount() > CONTEXT_TOKEN_LIMIT) {
                 Log.i(NPU_TAG, "chat conversation at ${conv.getTokenCount()} tokens, recycling")
                 recycleChatConversation()
@@ -223,6 +240,7 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
             Log.i(NPU_TAG, "stats: $lastNpuStats")
 
             lastNpuError = null
+            actionFromToolCall(message, prompt)?.let { return NpuResult.Action(it) }
             return NpuResult.Chat(reply)
         } catch (t: Throwable) {
             lastNpuError = Log.getStackTraceString(t)
@@ -242,7 +260,35 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
         }.joinToString("\n")
             .ifBlank { contents.toString() }
 
+    /** Convert the SDK tool call without executing arbitrary model-supplied code. */
+    private fun actionFromToolCall(message: Message, prompt: String): AuraAction? {
+        val call = message.toolCalls.firstOrNull() ?: return null
+        Log.i(NPU_TAG, "Tool call: ${call.name}")
+        if (call.name != "device_action") {
+            return AuraAction.Say("I can't validate that requested action.")
+        }
+        val action = call.arguments["action"]?.toString()?.trim()?.lowercase()
+        val target = call.arguments["target"]?.toString()?.trim().orEmpty()
+        val body = call.arguments["message"]?.toString()
+        if (target.isBlank()) return AuraAction.Say("I couldn't validate that device action.")
+
+        // A name request must never become a dial action even if the model
+        // ignores the router and emits a call tool invocation.
+        if (action == "call" && Regex("^call\\s+me\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)) {
+            Log.w(NPU_TAG, "Blocked call tool for self-reference/name request")
+            return AuraAction.Say("No call placed. That was a name request, not a contact to dial.")
+        }
+        return when (action) {
+            "open_app" -> AuraAction.OpenApp(target)
+            "open_url" -> AuraAction.OpenUrl(target)
+            "call" -> AuraAction.Call(target)
+            "send_sms" -> AuraAction.SendSms(target, body)
+            else -> AuraAction.Say("I couldn't validate that device action.")
+        }
+    }
+
     /** Recycle the chat conversation, keeping the Engine loaded. */
+    @OptIn(ExperimentalApi::class)
     private fun recycleChatConversation() {
         val e = npuEngine ?: return
         try {
@@ -250,9 +296,7 @@ Keep it short (one or two sentences). No JSON, no markdown fences, no lists.
         } catch (t: Throwable) {
             Log.w(NPU_TAG, "chat conversation close failed", t)
         }
-        npuConversation = e.createConversation(
-            ConversationConfig(systemInstruction = Contents.of(CHAT_SYSTEM_PROMPT))
-        )
+        npuConversation = newConversation(e)
         Log.i(NPU_TAG, "Chat conversation recycled (engine still loaded)")
     }
 

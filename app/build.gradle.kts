@@ -25,8 +25,8 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.1.0-aura-Chat13"
+        versionCode = 17
+        versionName = "0.1.0-aura-Chat17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -82,8 +82,9 @@ kotlin {
 // GenieX SDK AAR with the QNN libraries that duplicate com.qualcomm.qti:qnn-runtime
 // stripped out. geniex-android bundles its own QAIRT libs; without this AGP fails with
 // "2 files found with path 'lib/arm64-v8a/libQnnHtp.so'", and when it does not fail the
-// wrong QAIRT build can win. Both engines therefore share the proven qnn-runtime:2.51.0
-// libs. Done in the build script so a local Termux build and CI resolve identically.
+// wrong QAIRT build can win. Both engines therefore share qnn-runtime:2.52.0,
+// required by the SM8850 LFM3 Omni context binary. Done in the build script so
+// a local Termux build and CI resolve identically.
 val geniexVersion = "0.12.0"
 val geniexDir = File(rootProject.projectDir, "build/geniex")
 val geniexAar = File(geniexDir, "geniex-android-$geniexVersion-nodup.aar")
@@ -139,10 +140,11 @@ dependencies {
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
 
-    // NPU/LiteRT LM runtime (served from local maven mirror in settings.gradle.kts)
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
-    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.3.0")
-    implementation("com.qualcomm.qti:qnn-runtime:2.51.0")
+    // NPU/LiteRT LM runtime (served from local maven mirror in settings.gradle.kts).
+    // 0.20.1 provides the NPU runtime and manual tool-call API used in Chat17.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.4.2")
+    implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
     // Transitive deps of litertlm-android (from its POM)
     implementation("com.google.code.gson:gson:2.14.0")
 
