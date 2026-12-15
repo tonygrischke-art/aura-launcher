@@ -37,21 +37,27 @@ fun AuraFigure(mood: AuraMood, modifier: Modifier = Modifier) {
     val bitmap = ImageBitmap.imageResource(R.drawable.aura_figure)
 
     val haloSpeed by animateFloatAsState(
-        when (mood) { AuraMood.IDLE -> 9f; AuraMood.LISTENING -> 20f; AuraMood.THINKING -> 60f; AuraMood.ACTING -> 120f; AuraMood.ERROR -> 120f },
+        when (mood) { AuraMood.IDLE -> 9f; AuraMood.LISTENING -> 20f; AuraMood.THINKING -> 60f; AuraMood.ACTING -> 120f; AuraMood.ERROR -> 120f; AuraMood.SPEAKING -> 40f; AuraMood.SEEING -> 30f; AuraMood.SLEEPING -> 4f },
         tween(400), label = "haloSpeed")
     val glowBase by animateFloatAsState(
-        when (mood) { AuraMood.IDLE -> 0.25f; AuraMood.LISTENING -> 0.55f; AuraMood.THINKING -> 0.40f; AuraMood.ACTING -> 0.85f; AuraMood.ERROR -> 0.85f },
+        when (mood) { AuraMood.IDLE -> 0.25f; AuraMood.LISTENING -> 0.55f; AuraMood.THINKING -> 0.40f; AuraMood.ACTING -> 0.85f; AuraMood.ERROR -> 0.85f; AuraMood.SPEAKING -> 0.50f; AuraMood.SEEING -> 0.45f; AuraMood.SLEEPING -> 0.12f },
         tween(400), label = "glowBase")
     val glowAmp by animateFloatAsState(
-        when (mood) { AuraMood.IDLE -> 0.15f; AuraMood.LISTENING -> 0.20f; AuraMood.THINKING -> 0.30f; AuraMood.ACTING -> 0.05f; AuraMood.ERROR -> 0.05f },
+        when (mood) { AuraMood.IDLE -> 0.15f; AuraMood.LISTENING -> 0.20f; AuraMood.THINKING -> 0.30f; AuraMood.ACTING -> 0.05f; AuraMood.ERROR -> 0.05f; AuraMood.SPEAKING -> 0.20f; AuraMood.SEEING -> 0.15f; AuraMood.SLEEPING -> 0.05f },
         tween(400), label = "glowAmp")
     val pulseHz by animateFloatAsState(
-        when (mood) { AuraMood.IDLE -> 0.25f; AuraMood.LISTENING -> 0.8f; AuraMood.THINKING -> 1.25f; AuraMood.ACTING -> 0.5f; AuraMood.ERROR -> 0.5f },
+        when (mood) { AuraMood.IDLE -> 0.25f; AuraMood.LISTENING -> 0.8f; AuraMood.THINKING -> 1.25f; AuraMood.ACTING -> 0.5f; AuraMood.ERROR -> 0.5f; AuraMood.SPEAKING -> 0.9f; AuraMood.SEEING -> 0.4f; AuraMood.SLEEPING -> 0.15f },
         tween(400), label = "pulseHz")
     val moodScale by animateFloatAsState(if (mood == AuraMood.LISTENING) 1.03f else 1f, tween(400), label = "moodScale")
     val rippleAlpha by animateFloatAsState(if (mood == AuraMood.LISTENING) 1f else 0f, tween(400), label = "ripple")
     val glowColor by animateColorAsState(
-        if (mood == AuraMood.THINKING) AuraColors.Violet else AuraColors.Cyan, tween(400), label = "glowColor")
+        when (mood) {
+            AuraMood.THINKING -> AuraColors.Violet
+            AuraMood.SEEING -> AuraColors.Mint
+            AuraMood.SLEEPING -> AuraColors.Amber
+            AuraMood.SPEAKING -> Color(0xFF67E5F9)
+            else -> AuraColors.Cyan
+        }, tween(400), label = "glowColor")
 
     val pop = remember { Animatable(1f) }
     LaunchedEffect(mood) {
