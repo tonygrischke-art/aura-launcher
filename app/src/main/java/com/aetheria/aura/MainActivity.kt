@@ -3,7 +3,7 @@ package com.aetheria.aura
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import android.speech.RecognizerIntent
+
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 var showSettings by remember { mutableStateOf(false) }
                 val messages = remember { mutableStateListOf<ChatMessage>() }
                 val scope = rememberCoroutineScope()
+                var recognizing by remember { mutableStateOf(false) }
 
                 fun submit() {
                     val cmd = input.trim()
@@ -142,11 +143,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val mic = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-                    val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-                    if (said != null) {
-                        input = said
-                        submit()
+                // Hands-free voice with NO system dialog: the recognizer runs in-process,
+                // the launcher stays on screen, and the orb shows the listening state
+                // while the mic is open.
+                val voice = remember {
+                    VoiceRecognizer(this@MainActivity).also { v ->
+                        v.onResult = { said -> input = said; submit() }
+                        v.onPartial = { partial -> if (input.isEmpty()) input = partial }
+                        v.onError = { msg -> status = msg }
+                        v.onListeningChanged = { active -> recognizing = active }
+                    }
+                }
+                val micPermission = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) voice.start() else status = "Microphone permission denied"
+                }
+                DisposableEffect(Unit) { onDispose { voice.destroy() } }
+                val onMicTap: () -> Unit = {
+                    if (voice.listening) {
+                        voice.stop()
+                    } else {
+                        val granted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (granted) voice.start()
+                        else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                     }
                 }
 
@@ -166,24 +187,19 @@ class MainActivity : ComponentActivity() {
                         BackHandler { showSettings = false }
                         NvidiaSettingsScreen(onBack = { showSettings = false })
                     } else {
-                        val mood = if (busy) AuraMood.THINKING
-                            else if (focused) AuraMood.LISTENING
-                            else AuraMood.IDLE
+                        val mood = when {
+                            recognizing -> AuraMood.LISTENING
+                            busy -> AuraMood.THINKING
+                            focused -> AuraMood.LISTENING
+                            else -> AuraMood.IDLE
+                        }
                         AuraHomeScreen(
                             mood = mood,
                             input = input,
                             onInputChange = { input = it },
                             onSubmit = { submit() },
                             onFocusChange = { focused = it },
-                            onMic = {
-                                try {
-                                    mic.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                                } catch (e: Exception) {
-                                    status = "No speech service: ${e.message}"
-                                }
-                            },
+                            onMic = onMicTap,
                             status = status,
                             messages = messages,
                             onGearClicked = { showSettings = true }

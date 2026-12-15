@@ -378,7 +378,15 @@ fun AuraHomeScreen(
                     launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
                 }
                 DockButton(GlobeIconPaths, "Internet") {
-                    launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://")))
+                    // Target the default browser explicitly so there is no chooser
+                    // and no silent failure; fall back to any browser if it is gone.
+                    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
+                        setPackage("com.android.chrome")
+                    }
+                    if (view.resolveActivity(context.packageManager) == null) {
+                        view.setPackage(null)
+                    }
+                    launch(view)
                 }
                 DockButton(CameraIconPaths, "Camera") {
                     launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
