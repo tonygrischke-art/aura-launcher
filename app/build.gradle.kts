@@ -25,8 +25,8 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.1.0-aura-Chat18"
+        versionCode = 19
+        versionName = "0.1.0-aura-Chat19"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -140,12 +140,10 @@ dependencies {
     // Material Components for View-based themes
     implementation("com.google.android.material:material:1.12.0")
 
-    // NPU/LiteRT LM runtime (served from local maven mirror in settings.gradle.kts).
-    // 0.20.1 provides the NPU runtime and manual tool-call API used in Chat17.
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
-    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.4.2")
+    // Chat19: the old LiteRT-LM (LFM3 Omni) engine is gone. The app runs the
+    // staged GenieX Qwen3-1.7B QAIRT bundle only; litertlm-* deps removed.
     implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
-    // Transitive deps of litertlm-android (from its POM)
+    // Transitive deps of the GenieX SDK AAR
     implementation("com.google.code.gson:gson:2.14.0")
 
     // GenieX SDK (Qualcomm AI Engine Direct / QAIRT + llama.cpp) for the Qwen3-VL-4B

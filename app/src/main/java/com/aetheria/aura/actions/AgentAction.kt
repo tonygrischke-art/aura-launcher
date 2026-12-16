@@ -255,34 +255,24 @@ sealed class AgentAction {
                 AgentActionResult.Error(reason)
             }
 
+            // Deliberately unimplemented in Chat19: these report failure
+            // instead of faking success. Never claim a gesture happened.
             is SemanticTap ->
-                AgentActionResult.Success(
-                    "Semantic tap on: $label" +
-                        if (fallback != null) " ($fallback)" else ""
+                AgentActionResult.Error(
+                    "SemanticTap not implemented: '$label'" +
+                        if (fallback != null) " (fallback: $fallback)" else ""
                 )
 
             is Scroll ->
-                AgentActionResult.Success(
-                    "Scrolled $direction for $steps step(s)"
+                AgentActionResult.Error(
+                    "Scroll not implemented: $direction x$steps step(s)"
                 )
 
             Home ->
-                try {
-                    AgentActionResult.Success("Pressed HOME")
-                } catch (e: Exception) {
-                    AgentActionResult.Error(
-                        "Failed to press HOME: ${e.message}"
-                    )
-                }
+                AgentActionResult.Error("Home not implemented")
 
             Back ->
-                try {
-                    AgentActionResult.Success("Pressed BACK")
-                } catch (e: Exception) {
-                    AgentActionResult.Error(
-                        "Failed to press BACK: ${e.message}"
-                    )
-                }
+                AgentActionResult.Error("Back not implemented")
         }
     }
 }

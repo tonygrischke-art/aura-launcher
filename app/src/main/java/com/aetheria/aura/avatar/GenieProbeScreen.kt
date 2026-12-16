@@ -3,7 +3,6 @@ package com.aetheria.aura.avatar
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,11 +19,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,34 +35,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
-import com.geniex.sdk.GenieXSdk
-import com.geniex.sdk.LlmWrapper
-import com.geniex.sdk.bean.ChatMessage
-import com.geniex.sdk.bean.ComputeUnitValue
-import com.geniex.sdk.bean.GenerationConfig
-import com.geniex.sdk.bean.LlmCreateInput
-import com.geniex.sdk.bean.LlmStreamResult
-import com.geniex.sdk.bean.ModelConfig
-import kotlinx.coroutines.Dispatchers
+import com.aetheria.aura.geniex.GenieXInferenceEngine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.coroutines.resume
 
 /**
- * GenieX probe: load the staged QAIRT GenieX bundle (Qwen3-1.7B, w4a16,
- * SM8850-compiled) through the Qualcomm GenieX Android SDK on the NPU and
- * run one fixed question, "What is gravity?" — the same prompt the bundle's
- * own sample_prompt.txt uses. Everything is shown raw: init, load, template,
- * first token, stream, timings, errors.
- *
- * Flow mirrors Qualcomm's BSD-3-Clause reference app (ai-hub-apps/
- * geniex_chat_android) with attribution.
+ * GenieX probe: runs one fixed question through the SHARED GenieX engine
+ * singleton (the same one the main chat uses) — the staged QAIRT bundle
+ * (Qwen3-1.7B, w4a16, SM8850-compiled) on the NPU. Never creates a second
+ * model copy: the probe only calls ensureLoaded()/chatOnce() on the shared
+ * instance. Everything is shown raw: load, first token, stream, timings.
  */
-
-private const val BUNDLE_DIR_NAME = "geniex/qwen3-1.7b"
-
 @Composable
 fun GenieProbeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -107,7 +88,8 @@ fun GenieProbeScreen(onBack: () -> Unit) {
         }
 
         Text(
-            "Stage: files/$BUNDLE_DIR_NAME (genie_config.json + partN_of_4.bin + tokenizer.json)",
+            "Shared engine · files/${GenieXInferenceEngine.BUNDLE_DIR_NAME} " +
+                "(genie_config.json + partN_of_4.bin + tokenizer.json)",
             color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp
         )
         Spacer(Modifier.height(8.dp))
@@ -123,95 +105,39 @@ fun GenieProbeScreen(onBack: () -> Unit) {
                     firstTokenMs = 0L
                     lines.clear()
                     scope.launch {
+                        val engine = GenieXInferenceEngine.getInstance(context)
                         val t0 = System.currentTimeMillis()
                         try {
-                            // --- Step 1: SDK init ---
-                            log("init: GenieXSdk…")
-                            val initOk = withContext(Dispatchers.IO) {
-                                suspendCancellableCoroutine { cont ->
-                                    GenieXSdk.getInstance().init(context,
-                                        object : GenieXSdk.InitCallback {
-                                            override fun onSuccess() { cont.resume(true) }
-                                            override fun onFailure(reason: String) {
-                                                log("init FAILED: $reason")
-                                                cont.resume(false)
-                                            }
-                                        })
-                                }
-                            }
-                            if (!initOk) return@launch
-                            log("init ok (+${System.currentTimeMillis() - t0} ms)")
-
-                            // --- Step 2: locate the staged bundle ---
-                            val dir = File(context.filesDir, BUNDLE_DIR_NAME)
-                            val cfg = File(dir, "genie_config.json")
-                            val tok = File(dir, "tokenizer.json")
-                            if (!cfg.exists() || !tok.exists()) {
-                                log("BUNDLE MISSING: ${cfg.absolutePath} exists=${cfg.exists()}, tokenizer=${tok.exists()}")
-                                return@launch
-                            }
-                            log("bundle ok: ${dir.absolutePath} " +
-                                "(${cfg.length()} B cfg, ${tok.length()} B tokenizer, " +
-                                "parts=${dir.listFiles()?.count { it.name.endsWith(".bin") }})")
-
-                            // --- Step 3: create the LLM wrapper (qairt runtime, NPU) ---
-                            val tLoad = System.currentTimeMillis()
-                            val input = LlmCreateInput(
-                                model_path = cfg.absolutePath,
-                                tokenizer_path = tok.absolutePath,
-                                config = ModelConfig(nCtx = 0, nGpuLayers = 0),
-                                runtime_id = "qairt",
-                                compute_unit = ComputeUnitValue.NPU.value,
-                            )
-                            log("load: runtime=qairt compute=${ComputeUnitValue.NPU.value} nCtx=0 …")
-                            // 0.12.0: build() is suspend and returns Result<LlmWrapper>.
-                            val wrapper = withContext(Dispatchers.IO) {
-                                LlmWrapper.builder()
-                                    .llmCreateInput(input)
-                                    .build()
-                            }.getOrElse { e ->
+                            // --- Step 1: load the model ONCE through the shared engine ---
+                            log("engine: ensureLoaded (shared singleton) …")
+                            val loadMs = try {
+                                engine.ensureLoaded()
+                            } catch (e: Throwable) {
                                 log("load FAILED: ${e.javaClass.simpleName}: ${e.message}")
                                 return@launch
                             }
-                            log("load ok (+${System.currentTimeMillis() - tLoad} ms)")
-
-                            // --- Step 4: chat template + one fixed question ---
-                            val q = "What is gravity? Keep the answer under ten words."
-                            val formatted = withContext(Dispatchers.IO) {
-                                wrapper.applyChatTemplate(
-                                    arrayOf(ChatMessage("user", q)),
-                                    null,
-                                    false,
-                                )
-                            }.getOrElse { e ->
-                                log("template FAILED: ${e.javaClass.simpleName}: ${e.message}")
-                                return@launch
-                            }.formattedText
-                            log("template ok (${formatted.length} chars): \\n$formatted")
-
-                            // --- Step 5: stream the answer ---
-                            log("generate: maxTokens=256 …")
-                            val tGen = System.currentTimeMillis()
-                            withContext(Dispatchers.IO) {
-                                wrapper.generateStreamFlow(
-                                    prompt = formatted,
-                                    config = GenerationConfig(maxTokens = 256),
-                                ).collect { r ->
-                                    when (r) {
-                                        is LlmStreamResult.Token -> {
-                                            if (firstTokenMs == 0L)
-                                                firstTokenMs = System.currentTimeMillis() - tGen
-                                            answer += r.text
-                                        }
-                                        is LlmStreamResult.Completed -> {
-                                            log("stream Completed (+${System.currentTimeMillis() - tGen} ms)")
-                                        }
-                                        is LlmStreamResult.Error -> {
-                                            log("stream FAILED: ${r.throwable}")
-                                        }
-                                    }
-                                }
+                            if (loadMs > 0) {
+                                log("load ok (+$loadMs ms) — first load this process")
+                            } else {
+                                log("load reused — model already resident (no second copy)")
                             }
+
+                            // --- Step 2: one fixed question, history untouched ---
+                            val q = "What is gravity? Keep the answer under ten words."
+                            log("generate: chatOnce(\"$q\") …")
+                            val reply = try {
+                                engine.chatOnce(q) { token ->
+                                    if (firstTokenMs == 0L)
+                                        firstTokenMs = System.currentTimeMillis() - t0
+                                    answer += token
+                                }
+                            } catch (e: Throwable) {
+                                log("EXCEPTION: ${e.javaClass.simpleName}: ${e.message}")
+                                return@launch
+                            }
+                            log("stream completed · rawChars=${reply.rawText.length}")
+                            answer = reply.text
+                            log(reply.statsLine)
                             log("DONE (+${System.currentTimeMillis() - t0} ms total)" +
                                 " firstToken=${firstTokenMs}ms chars=${answer.length}")
                         } catch (e: Exception) {

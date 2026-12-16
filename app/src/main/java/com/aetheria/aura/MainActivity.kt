@@ -1,6 +1,5 @@
 package com.aetheria.aura
 
-import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 
@@ -14,134 +13,70 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.SettingsHubScreen
-import com.aetheria.aura.avatar.ChatMessage
-import com.aetheria.aura.actions.AuraAction
-import com.aetheria.aura.avatar.NvidiaSettingsScreen
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
+import com.aetheria.aura.chat.ChatViewModel
+import com.aetheria.aura.geniex.GenieXInferenceEngine
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AuraPrefs.init(this)
 
-        // The selected LFM3 Omni model lives in app-private storage, never in the APK.
-        val modelAbsolutePath = File(
-            filesDir,
-            GenieXInferenceEngine.NPU_MODEL_FILE_NAME
-        ).absolutePath
-        Log.i(GenieXInferenceEngine.NPU_TAG, "Model absolute path: $modelAbsolutePath")
+        // The Qwen3-1.7B GenieX bundle is lazy-loaded by the shared engine on
+        // the first chat turn (see ChatViewModel); nothing loads at startup.
 
-        // A prompt can be handed to the app from the shell for scripted runs
-        // (the P4 bake-off): am start -n com.aetheria.aura/.MainActivity --es prompt "hi"
+        // A prompt can be handed to the app from the shell for scripted runs:
+        // am start -n com.aetheria.aura/.MainActivity --es prompt "hi"
         val startupPrompt = intent?.getStringExtra("prompt")
-        
+
         setContent {
             AuraTheme {
                 var input by remember { mutableStateOf("") }
                 var focused by remember { mutableStateOf(false) }
-                var busy by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf<String?>(null) }
                 var showSettings by remember { mutableStateOf(false) }
-                val messages = remember { mutableStateListOf<ChatMessage>() }
-                val scope = rememberCoroutineScope()
                 var recognizing by remember { mutableStateOf(false) }
+
+                val vm: ChatViewModel = viewModel()
+                val messages by vm.messages.collectAsStateWithLifecycle()
+                val busy by vm.busy.collectAsStateWithLifecycle()
 
                 fun submit() {
                     val cmd = input.trim()
                     if (cmd.isEmpty() || busy) return
                     input = ""
                     status = null
-                    messages.add(ChatMessage(fromUser = true, text = cmd))
 
                     // A pending "text Alice" is waiting for the message body: the body is
                     // the message text, not a command, so it is handled locally.
                     if (Commands.hasPendingText()) {
                         val body = Commands.run(this@MainActivity, cmd)
                         if (body != null) {
-                            messages.add(ChatMessage(fromUser = false, text = body))
+                            vm.appendLocal(fromUser = false, text = body)
                             return
                         }
                     }
 
-                    // Simple commands never reach the model. Everything else goes to
-                    // LFM3 Omni with manual, validated tool calling enabled.
+                    // Simple commands never reach the model: CommandRouter parses them
+                    // in code and MainActivity runs them. Everything else is chat, and
+                    // chat replies never trigger actions.
                     when (val routed = CommandRouter.route(cmd)) {
                         is RoutedCommand.Local -> {
                             val out = CommandRouter.run(this@MainActivity, routed)
-                            Log.i(GenieXInferenceEngine.NPU_TAG, "local command: ${routed.kind} '${routed.target}' -> $out")
-                            messages.add(ChatMessage(fromUser = false, text = out))
+                            Log.i(GenieXInferenceEngine.TAG,
+                                "local command: ${routed.kind} '${routed.target}' -> $out")
+                            vm.appendLocal(fromUser = false, text = out)
                             return
                         }
                         RoutedCommand.Chat -> Unit
                     }
 
-                    busy = true
-                    scope.launch {
-                        // Chat17 keeps only the selected LiteRT-LM model resident.
-                        val nativeLibDir = applicationInfo.nativeLibraryDir
-                        Log.i(GenieXInferenceEngine.NPU_TAG, "Native lib dir: $nativeLibDir")
-                        Log.i(GenieXInferenceEngine.NPU_TAG, "Model absolute path: $modelAbsolutePath")
-                        // Real NPU inference off the main thread. No CPU/GPU/NIM fallback:
-                        // any failure shows the full stack trace in chat and logcat.
-                        val result = withContext(Dispatchers.IO) {
-                            try {
-                                GenieXInferenceEngine.runNpuTurn(nativeLibDir, modelAbsolutePath, cmd)
-                            } catch (t: Throwable) {
-                                null
-                            }
-                        }
-                        if (result == null) {
-                            val trace = GenieXInferenceEngine.lastNpuError ?: "unknown error"
-                            messages.add(ChatMessage(fromUser = false, text = "NPU ERROR: $trace"))
-                        } else {
-                            when (result) {
-                                is GenieXInferenceEngine.NpuResult.Chat ->
-                                    // Plain conversation: show the model's text answer.
-                                    // Never show an empty bubble: say so plainly instead.
-                                    messages.add(ChatMessage(
-                                        fromUser = false,
-                                        text = result.text.ifBlank { "(the model returned no text)" }
-                                    ))
-                                is GenieXInferenceEngine.NpuResult.Action -> {
-                                    // Manual tool execution uses the same code paths as
-                                    // simple commands. Calls and texts always need a tap.
-                                    val msg = when (val act = result.action) {
-                                        is AuraAction.Say -> act.text
-                                        is AuraAction.OpenApp -> Commands.openApp(this@MainActivity, act.target)
-                                        is AuraAction.OpenUrl -> Commands.openUrl(this@MainActivity, act.url)
-                                        is AuraAction.Call -> Commands.call(this@MainActivity, act.phoneNumber)
-                                        is AuraAction.SendSms -> {
-                                            if (act.message.isNullOrBlank()) {
-                                                Commands.promptForText(act.phoneNumber)
-                                            } else {
-                                                Commands.sendSms(
-                                                    this@MainActivity,
-                                                    act.phoneNumber,
-                                                    act.message
-                                                )
-                                            }
-                                        }
-                                        AuraAction.Unknown -> "I couldn't validate that device action."
-                                    }
-                                    messages.add(ChatMessage(
-                                        fromUser = false,
-                                        text = msg.ifBlank { "The action did not report a result." }
-                                    ))
-                                }
-                            }
-                        }
-                        // Backend + timing line underneath the reply, one small line.
-                        GenieXInferenceEngine.lastNpuStats?.let { stats ->
-                            messages.add(ChatMessage(fromUser = false, text = stats, isStats = true))
-                        }
-                        busy = false
-                    }
+                    vm.submitChat(cmd)
                 }
 
                 // Hands-free voice with NO system dialog: the recognizer runs in-process,
@@ -172,9 +107,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // A prompt handed in by the shell (P4 bake-off) is submitted once the
-                // first frame is up. It goes through the same submit() path as a
-                // typed prompt, so the routing and logging are identical.
+                // A prompt handed in by the shell is submitted once the first frame is
+                // up. It goes through the same submit() path as a typed prompt, so the
+                // routing and logging are identical.
                 LaunchedEffect(startupPrompt) {
                     val p = startupPrompt?.trim().orEmpty()
                     if (p.isNotEmpty()) {
@@ -210,23 +145,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    /** Handles "open X" on the phone. Returns null if it is not that command. */
-        private fun openApp(cmd: String): String? {
-            val m = Regex("^(?:open|launch)\\s+(.+?)[.!]?$", RegexOption.IGNORE_CASE).find(cmd) ?: return null
-            val name = m.groupValues[1].trim()
-            val apps = packageManager.queryIntentActivities(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-            ).map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
-            val hit = apps.firstOrNull { it.first.equals(name, true) }
-                ?: apps.firstOrNull { it.first.contains(name, true) }
-                ?: return "I can't find an app called $name"
-            val intent = packageManager.getLaunchIntentForPackage(hit.second) ?: return "I can't open ${hit.first}"
-            startActivity(intent)
-            return "Opening ${hit.first}"
-        }
-
-    }
+}
 
 @Composable
 fun AuraTheme(content: @Composable () -> Unit) {

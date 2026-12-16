@@ -1,0 +1,106 @@
+package com.aetheria.aura.chat
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.aetheria.aura.avatar.ChatMessage
+import com.aetheria.aura.geniex.GenieXInferenceEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Chat state holder for the Aura home screen (Chat19).
+ *
+ * Owns the transcript, talks to the ONE GenieX engine, and persists every
+ * message to app-private storage after each change so the conversation
+ * survives app switches and process death. On startup the transcript is
+ * restored from disk and pushed back into the engine as context, so the model
+ * still knows what was said after a relaunch.
+ *
+ * The ViewModel never executes device commands: routing stays in CommandRouter
+ * and execution in MainActivity (both code, never model output).
+ */
+class ChatViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val engine = GenieXInferenceEngine.getInstance(application)
+    private val store = ChatHistoryStore(application)
+
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages: StateFlow<List<ChatMessage>> = _messages
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy
+
+    init {
+        val restored = store.load()
+        if (restored.isNotEmpty()) {
+            _messages.value = restored
+            engine.restoreHistory(
+                restored.filterNot { it.isStats }.map {
+                    if (it.fromUser) "user" to it.text else "assistant" to it.text
+                }
+            )
+            Log.i(TAG, "restored ${restored.size} messages from disk")
+        }
+    }
+
+    /** One conversational turn: user text -> shared engine -> reply + stats. */
+    fun submitChat(text: String) {
+        if (text.isBlank() || _busy.value) return
+        append(ChatMessage(fromUser = true, text = text))
+        _busy.value = true
+        val bubbleIndex = _messages.value.size
+        append(ChatMessage(fromUser = false, text = ""))
+
+        viewModelScope.launch {
+            val reply = try {
+                engine.chat(text) { token ->
+                    _messages.update { list ->
+                        list.mapIndexed { i, m ->
+                            if (i == bubbleIndex) m.copy(text = m.text + token) else m
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                com.aetheria.aura.geniex.ChatReply.error(
+                    "${t.javaClass.simpleName}: ${t.message}"
+                )
+            }
+            _messages.update { list ->
+                list.mapIndexed { i, m ->
+                    if (i == bubbleIndex) {
+                        m.copy(text = reply.text.ifBlank { "(the model returned no text)" })
+                    } else m
+                }
+            }
+            if (reply.statsLine.isNotBlank()) {
+                append(ChatMessage(fromUser = false, text = reply.statsLine, isStats = true))
+            }
+            _busy.value = false
+            store.save(_messages.value)
+        }
+    }
+
+    /** Add a message produced outside the model (local command results, errors). */
+    fun appendLocal(fromUser: Boolean, text: String) {
+        append(ChatMessage(fromUser = fromUser, text = text))
+        store.save(_messages.value)
+    }
+
+    fun clearHistory() {
+        _messages.value = emptyList()
+        engine.resetHistory()
+        store.save(emptyList())
+    }
+
+    private fun append(m: ChatMessage) {
+        _messages.update { it + m }
+    }
+
+    companion object {
+        private const val TAG = "AURA_CHAT_VM"
+    }
+}

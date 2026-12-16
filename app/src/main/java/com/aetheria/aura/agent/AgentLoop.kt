@@ -7,7 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
-import com.aetheria.aura.InferenceManager
+import com.aetheria.aura.CommandRouter
+import com.aetheria.aura.RoutedCommand
 import com.aetheria.aura.accessibility.AuraAccessibilityService
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.actions.ActionResult
@@ -112,18 +113,20 @@ object AgentLoop {
                 modelManager.setPreferredTier(effectiveTier)
             }
 
-            // Act: generate an action from the model and execute it
-            // Run inference on Dispatchers.IO to avoid blocking Main thread
-            val action = try {
-                withContext(Dispatchers.IO) {
-                    InferenceManager.generateResponse(initialCommand)
+            // Act: route the command in CODE. Chat19 rule: model output never
+            // triggers actions; CommandRouter decides in code what is a device
+            // command. Anything that is not a parsed command is not the loop's job.
+            val action = when (val routed = CommandRouter.route(initialCommand)) {
+                is RoutedCommand.Local -> when (routed.kind) {
+                    RoutedCommand.Local.Kind.OPEN_APP -> AuraAction.OpenApp(routed.target)
+                    RoutedCommand.Local.Kind.OPEN_URL -> AuraAction.OpenUrl(routed.target)
+                    RoutedCommand.Local.Kind.CALL -> AuraAction.Call(routed.target)
+                    RoutedCommand.Local.Kind.SMS -> AuraAction.SendSms(routed.target, routed.body)
                 }
-            } catch (e: Exception) {
-                return LoopStepResult.Error("Inference unreachable: ${e.message}")
-            }
-
-            if (action == AuraAction.Unknown) {
-                return LoopStepResult.Error("Model output did not parse to a known action")
+                RoutedCommand.Chat -> return LoopStepResult.Error(
+                    "Not a device command: '${initialCommand.take(50)}' — " +
+                        "conversation goes to the chat engine, not the action loop"
+                )
             }
 
             if (SafetyLayer.requiresConfirmation("agent_step", initialCommand.take(50))) {

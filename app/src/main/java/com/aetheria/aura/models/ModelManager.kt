@@ -3,8 +3,6 @@ package com.aetheria.aura.models
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
-import com.aetheria.aura.GenieXInferenceEngine
-import com.aetheria.aura.ModelInfo as EngineModelInfo
 
 class ModelManager(
     private val ctx: Context,
@@ -12,25 +10,19 @@ class ModelManager(
 ) {
     private val TAG = "ModelManager"
 
-    /** Returns false until a real native runtime exists. Never fakes success. */
+    /**
+     * Chat19 pins the model: the staged GenieX Qwen3-1.7B QAIRT bundle
+     * (see com.aetheria.aura.geniex.GenieXInferenceEngine). Model switching is
+     * disabled this build — the catalog UI stays, but loading returns false
+     * with a log line instead of pretending to swap.
+     */
     suspend fun loadModel(info: ModelInfo): Boolean {
-        val engineInfo = EngineModelInfo(
-            name = info.name,
-            runtimeId = if (info.tier == ModelTier.VISION) "llama_cpp_vlm" else "llama_cpp",
-            computeUnit = info.tier.computeUnit,
-            isVlm = info.tier == ModelTier.VISION,
-            heretic = true,
-            quantization = "Q4_K_M",
-            mmproj = info.mmprojFile != null
-        )
-        val ok = GenieXInferenceEngine.loadModel(engineInfo)
-        if (ok) prefs.edit().putString("active_model", info.ggufFile).apply()
-        return ok
+        Log.i(TAG, "loadModel(${info.name}) refused: model is pinned to the GenieX Qwen3-1.7B bundle")
+        return false
     }
 
     suspend fun unloadModel() {
-        Log.i(TAG, "Unloading current model")
-        GenieXInferenceEngine.unloadModel()
+        Log.i(TAG, "unloadModel: model is pinned; nothing to unload")
         prefs.edit().remove("active_model").apply()
     }
 

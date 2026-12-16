@@ -1,808 +1,404 @@
 package com.aetheria.aura.geniex
 
-import android.app.Application
 import android.content.Context
-import android.graphics.Bitmap
 import com.geniex.sdk.GenieXSdk
 import com.geniex.sdk.LlmWrapper
-import com.geniex.sdk.ModelManagerWrapper
-import com.geniex.sdk.VlmWrapper
+import com.geniex.sdk.bean.ChatMessage
 import com.geniex.sdk.bean.ComputeUnitValue
 import com.geniex.sdk.bean.GenerationConfig
-import com.geniex.sdk.bean.HubSource
 import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
-import com.geniex.sdk.bean.ModelPaths
-import com.geniex.sdk.bean.ModelPullInput
-import com.geniex.sdk.bean.ModelType
-import com.geniex.sdk.bean.VlmChatMessage
-import com.geniex.sdk.bean.VlmContent
-import com.geniex.sdk.bean.VlmCreateInput
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlin.text.Charsets
-import timber.log.Timber
+import java.io.File
+import kotlin.coroutines.resume
 
 /**
- * GenieX inference engine wrapper.
- * Handles model download, loading, and inference for both LLM and VLM.
- * Supports NPU (QAIRT), GPU, and CPU backends via llama.cpp and Qualcomm AI Engine Direct.
+ * THE inference engine for Aura chat (Chat19).
+ *
+ * One class, one model, loaded once and kept loaded for the life of the process:
+ * the staged Qualcomm GenieX bundle (Qwen3-1.7B, w4a16, QAIRT) runs on the NPU
+ * (QNN/HTP) exactly like the GenieProbeScreen load path — same runtime id
+ * "qairt", same compute unit NPU, same files/geniex/qwen3-1.7b bundle. Both the
+ * main chat and the probe screen share this singleton, so the model is NEVER
+ * loaded a second time.
+ *
+ * Contract:
+ *  - ensureLoaded() is idempotent: it initializes the SDK and builds the
+ *    LlmWrapper once; every later call reuses the live wrapper.
+ *  - chat(message) runs ONE turn over the whole conversation history, then
+ *    records the turn. History is trimmed (oldest turns dropped first) before
+ *    it can approach the bundle's 4096-token context.
+ *  - The reply text is post-processed by [ChatFormatter]: 
+ * blocks are removed and markdown is stripped to plain text.
+ *  - The model NEVER triggers device actions. Commands are parsed and run in
+ *    code by CommandRouter before they reach this engine.
+ *
+ * All model calls happen on Dispatchers.IO; every failure is returned as a
+ * [ChatReply] with isError=true and the full message — never swallowed.
  */
-class GenieXInferenceEngine private constructor(
-    private val context: Context,
-    private val modelScope: CoroutineScope,
-    private val onBackendSelected: (String) -> Unit
-) {
+class GenieXInferenceEngine private constructor(private val context: Context) {
 
     companion object {
-        private const val TAG = "GenieXInferenceEngine"
+        const val TAG = "AURA_GENIE"
+
+        /** Staged bundle location inside app-private storage. */
+        const val BUNDLE_DIR_NAME = "geniex/qwen3-1.7b"
+
+        /** The bundle's genie_config.json declares context size 4096. */
+        const val CONTEXT_SIZE = 4096
+
+        /** Trim history to stay this far under the context limit. */
+        const val CONTEXT_TOKEN_LIMIT = 3072
+
+        private const val MAX_GENERATION_TOKENS = 512
 
         @Volatile
         private var INSTANCE: GenieXInferenceEngine? = null
 
-        /**
-         * Initialize GenieX SDK and create the inference engine.
-         */
-        fun initialize(
-            context: Context,
-            modelScope: CoroutineScope,
-            onBackendSelected: (String) -> Unit = { _ -> }
-        ): GenieXInferenceEngine {
-            return synchronized(this) {
-                INSTANCE ?: GenieXInferenceEngine(context, modelScope, onBackendSelected).also {
+        /** Process-wide singleton: main chat and the probe screen share it. */
+        fun getInstance(context: Context): GenieXInferenceEngine =
+            synchronized(this) {
+                INSTANCE ?: GenieXInferenceEngine(context.applicationContext).also {
                     INSTANCE = it
                 }
             }
-        }
 
-        fun getInstance(): GenieXInferenceEngine? = INSTANCE
-
-        fun shutdown() {
-            INSTANCE = null
+        /** Test seam: drops the singleton (used by unit tests, not the app). */
+        internal fun resetInstanceForTests() {
+            synchronized(this) { INSTANCE = null }
         }
     }
 
-    init {
-        // Initialize GenieX SDK
-        GenieXSdk.getInstance().init(context, object : GenieXSdk.InitCallback {
-            override fun onSuccess() {
-                Timber.tag(TAG).i("GenieX SDK initialized successfully")
-            }
+    /** Raw SDK wrapper; null until ensureLoaded() succeeds. */
+    @Volatile
+    private var wrapper: LlmWrapper? = null
 
-            override fun onFailure(reason: String) {
-                Timber.tag(TAG).e("GenieX SDK init failed: $reason")
-            }
-        })
-    }
+    /** Wall time of the single model load; 0 until loaded. */
+    @Volatile
+    var lastLoadMs: Long = 0L
+        private set
 
-    /** Currently loaded LLM wrapper. */
-    private var llmWrapper: LlmWrapper? = null
+    /** True after the model has been loaded once in this process. */
+    @Volatile
+    var isLoaded: Boolean = false
+        private set
 
-    /** Currently loaded VLM wrapper. */
-    private var vlmWrapper: VlmWrapper? = null
+    /** Last error message (load or generation); null after a clean turn. */
+    @Volatile
+    var lastError: String? = null
+        private set
 
-    /** Current model ID. */
-    private var currentModelId: String? = null
+    /** Conversation turns WITHOUT the system prompt, oldest first. */
+    private val history = mutableListOf<Pair<String, String>>()
+    private val historyLock = Any()
 
-    /** Current model type ("chat"/"llm" or "vlm"/"multimodal"). */
-    private var currentModelType: String? = null
-
-    /** Current runtime ID ("llama_cpp" or "qairt"). */
-    private var currentRuntimeId: String? = null
-
-    /** Current compute unit. */
-    private var currentComputeUnit: String? = null
-
-    /** VLM vision config (image size, patch size, etc.). */
-    private var vlmVisionConfig: VlmVisionConfig? = null
+    // ---------------------------------------------------------------- load
 
     /**
-     * Download a model from the specified hub.
+     * Initialize the GenieX SDK and load the model exactly once. Idempotent.
+     * Must be called off the main thread (Dispatchers.IO).
+     * @return load time in ms (0 when the model was already loaded).
      */
-    suspend fun downloadModel(
-        modelName: String,
-        precision: String,
-        hub: HubSource = HubSource.AUTO,
-        chipset: String? = null,
-        displayName: String? = null
-    ): Boolean {
-        return withContext(Dispatchers.IO) {
-            val input = ModelPullInput(
-                model_name = modelName,
-                precision = precision,
-                hub = hub,
-                local_path = null,
-                hf_token = null,
-                chipset = chipset,
-                display_name = displayName,
-                model_type = ModelType.VLM // We default to VLM since we want vision capability
-            )
+    suspend fun ensureLoaded(): Long = withContext(Dispatchers.IO) {
+        if (isLoaded) return@withContext 0L
 
-            val result = ModelManagerWrapper.pullFlow(input)
-            var success = false
-            result.collect { progress: ModelManagerWrapper.PullEvent ->
-                when (progress) {
-                    is ModelManagerWrapper.PullEvent.Completed -> {
-                        Timber.tag(TAG).i("Model downloaded: $modelName")
-                        success = true
+        val dir = File(context.filesDir, BUNDLE_DIR_NAME)
+        val cfg = File(dir, "genie_config.json")
+        val tok = File(dir, "tokenizer.json")
+        if (!cfg.exists() || !tok.exists()) {
+            lastError = "BUNDLE MISSING: ${cfg.absolutePath} exists=${cfg.exists()}, " +
+                "tokenizer=${tok.absolutePath} exists=${tok.exists()}"
+            error(lastError!!)
+        }
+
+        val initOk = suspendCancellableCoroutine { cont ->
+            GenieXSdk.getInstance().init(context, object : GenieXSdk.InitCallback {
+                override fun onSuccess() { if (cont.isActive) cont.resume(true) }
+                override fun onFailure(reason: String) {
+                    lastError = "GenieX SDK init failed: $reason"
+                    if (cont.isActive) cont.resume(false)
+                }
+            })
+        }
+        if (!initOk) error(lastError ?: "GenieX SDK init failed")
+
+        val input = LlmCreateInput(
+            model_path = cfg.absolutePath,
+            tokenizer_path = tok.absolutePath,
+            config = ModelConfig(nCtx = 0, nGpuLayers = 0),
+            runtime_id = "qairt",
+            compute_unit = ComputeUnitValue.NPU.value,
+        )
+        val t0 = System.currentTimeMillis()
+        val built = try {
+            LlmWrapper.builder().llmCreateInput(input).build()
+        } catch (t: Throwable) {
+            lastError = "load FAILED: ${t.javaClass.simpleName}: ${t.message}"
+            error(lastError!!)
+        }
+        val w = built.getOrElse { e ->
+            lastError = "load FAILED: ${e.javaClass.simpleName}: ${e.message}"
+            error(lastError!!)
+        }
+        wrapper = w
+        isLoaded = true
+        lastError = null
+        lastLoadMs = System.currentTimeMillis() - t0
+        timber.log.Timber.tag(TAG).i(
+            "model loaded ONCE in ${lastLoadMs} ms (runtime=qairt, compute=NPU, ctx=$CONTEXT_SIZE)"
+        )
+        lastLoadMs
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    /**
+     * Run one chat turn over the full history and return the final reply.
+     * Streaming tokens are reported through [onToken] for live UI updates.
+     * Records the turn in history on success.
+     */
+    suspend fun chat(
+        message: String,
+        onToken: (String) -> Unit = {}
+    ): ChatReply {
+        ensureLoaded()
+        val w = wrapper ?: return ChatReply.error("model not loaded")
+        trimHistoryLocked(historySnapshotLocked(SystemPrompts.AURA_CHAT))
+
+        val messages = historySnapshotLocked(SystemPrompts.AURA_CHAT)
+            .map { ChatMessage(it.first, it.second) }
+            .toTypedArray()
+
+        return runTurn(w, messages, message, onToken)
+    }
+
+    /** Streaming one-liner used by the probe screen: a fixed question, full raw reply. */
+    suspend fun chatOnce(
+        message: String,
+        onToken: (String) -> Unit = {}
+    ): ChatReply {
+        ensureLoaded()
+        val w = wrapper ?: return ChatReply.error("model not loaded")
+        return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken)
+    }
+
+    private suspend fun runTurn(
+        w: LlmWrapper,
+        historyMessages: Array<ChatMessage>,
+        userMessage: String,
+        onToken: (String) -> Unit
+    ): ChatReply = withContext(Dispatchers.IO) {
+        val conversation = historyMessages + ChatMessage("user", userMessage)
+        val formatted = try {
+            w.applyChatTemplate(
+                conversation,
+                null,             // no tools: the model never acts, it only talks
+                true,             // enable_thinking; answers are stripped afterwards
+            ).getOrElse { e ->
+                lastError = "template FAILED: ${e.javaClass.simpleName}: ${e.message}"
+                return@withContext ChatReply.error(lastError!!)
+            }.formattedText
+        } catch (t: Throwable) {
+            lastError = "template threw: ${t.javaClass.simpleName}: ${t.message}"
+            return@withContext ChatReply.error(lastError!!)
+        }
+
+        val config = GenerationConfig(maxTokens = MAX_GENERATION_TOKENS)
+        val sb = StringBuilder()
+        var firstTokenMs = 0L
+        var streamError: ChatReply? = null
+        val startMs = System.currentTimeMillis()
+
+        try {
+            w.generateStreamFlow(prompt = formatted, config = config).collect { r ->
+                when (r) {
+                    is LlmStreamResult.Token -> {
+                        if (firstTokenMs == 0L) firstTokenMs = System.currentTimeMillis() - startMs
+                        sb.append(r.text)
+                        onToken(r.text)
                     }
-                    is ModelManagerWrapper.PullEvent.Progress -> {
-                        val totalBytes = progress.files.sumOf { it.total_bytes }
-                        val downloadedBytes = progress.files.sumOf { it.downloaded_bytes }
-                        if (totalBytes > 0) {
-                            val fraction = downloadedBytes.toDouble() / totalBytes
-                            Timber.tag(TAG).d("Download progress: ${(fraction * 100).toInt()}%")
-                        }
+                    is LlmStreamResult.Error -> {
+                        lastError = "stream FAILED: ${r.throwable}"
+                        streamError = ChatReply.error(lastError!!)
                     }
-                    is ModelManagerWrapper.PullEvent.Error -> {
-                        Timber.tag(TAG).e("Download failed: code=${progress.code}, message=${progress.message}")
-                    }
+                    is LlmStreamResult.Completed -> { /* handled below */ }
                 }
             }
-            success
+        } catch (t: Throwable) {
+            lastError = "generate threw: ${t.javaClass.simpleName}: ${t.message}"
+            return@withContext ChatReply.error(lastError!!)
         }
+
+        streamError?.let { return@withContext it }
+
+        val rawReply = sb.toString()
+        val latencyMs = System.currentTimeMillis() - startMs
+        val clean = ChatFormatter.stripThinking(rawReply)
+        val display = ChatFormatter.stripMarkdown(clean)
+
+        // Record the turn for the NEXT message's context. The model sees its
+        // own clean text (minus think blocks); the UI shows the stripped text.
+        synchronized(historyLock) {
+            history.add(Pair("user", userMessage))
+            history.add(Pair("assistant", clean))
+        }
+
+        lastError = null
+        ChatReply(
+            text = display,
+            rawText = rawReply,
+            backend = "NPU (QNN/HTP)",
+            loadMs = lastLoadMs,
+            ttftMs = firstTokenMs,
+            latencyMs = latencyMs,
+            tokensGenerated = ChatFormatter.estimateTokens(rawReply),
+            isError = false
+        )
     }
 
-    /**
-     * Import a local model bundle (AI Hub .zip archive or a directory with
-     * metadata.json + *.bin shards, or a directory with *.gguf) via HubSource.LOCALFS.
-     * native localfs.rs accepts exactly these layouts. After import the model is
-     * registered in the SDK registry (filesDir/geniex) under model_name and
-     * getPaths(modelName) resolves it.
-     */
-    suspend fun importLocalModel(
-        modelName: String,
-        precision: String,
-        localPath: String,
-        displayName: String? = null,
-        isVlm: Boolean = true,
-        onProgress: ((Int) -> Unit)? = null
-    ): Boolean {
-        return withContext(Dispatchers.IO) {
-            val input = ModelPullInput(
-                model_name = modelName,
-                precision = precision,
-                hub = HubSource.LOCALFS,
-                local_path = localPath,
-                hf_token = null,
-                chipset = null,
-                display_name = displayName,
-                model_type = if (isVlm) ModelType.VLM else ModelType.LLM
-            )
-            Timber.tag(TAG).i("Importing local bundle: $localPath as $modelName/$precision")
-            val result = ModelManagerWrapper.pullFlow(input)
-            var success = false
-            result.collect { progress: ModelManagerWrapper.PullEvent ->
-                when (progress) {
-                    is ModelManagerWrapper.PullEvent.Completed -> {
-                        Timber.tag(TAG).i("Local bundle import completed: $modelName")
-                        success = true
-                    }
-                    is ModelManagerWrapper.PullEvent.Progress -> {
-                        val totalBytes = progress.files.sumOf { it.total_bytes }
-                        val doneBytes = progress.files.sumOf { it.downloaded_bytes }
-                        if (totalBytes > 0) {
-                            val pct = ((doneBytes.toDouble() / totalBytes) * 100).toInt()
-                            Timber.tag(TAG).d("Import progress: $pct%")
-                            onProgress?.invoke(pct)
-                        }
-                    }
-                    is ModelManagerWrapper.PullEvent.Error -> {
-                        Timber.tag(TAG).e("Local import failed: code=${progress.code}, message=${progress.message}")
-                    }
-                }
-            }
-            success
-        }
-    }
+    // ------------------------------------------------------------- history
 
-    /**
-     * List model names registered in the SDK registry.
-     */
-    suspend fun listRegisteredModels(): List<String> {
-        return withContext(Dispatchers.IO) {
-            try {
-                ModelManagerWrapper.list()
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "list() failed")
-                emptyList()
+    private fun historySnapshotLocked(systemPrompt: String): List<Pair<String, String>> =
+        synchronized(historyLock) {
+            listOf(Pair("system", systemPrompt)) + history.toList()
+        }
+
+    private fun trimHistoryLocked(current: List<Pair<String, String>>) {
+        synchronized(historyLock) {
+            var total = current.sumOf { ChatFormatter.estimateTokens(it.second) }
+            while (total > CONTEXT_TOKEN_LIMIT && history.size >= 2) {
+                val dropped = history.removeAt(0)
+                val dropped2 = history.removeAt(0)
+                total -= ChatFormatter.estimateTokens(dropped.second) +
+                    ChatFormatter.estimateTokens(dropped2.second)
             }
         }
     }
 
-    /**
-     * Load a downloaded model.
-     * @param modelName The model name (same as used in download)
-     * @param runtimeId "llama_cpp" or "qairt"
-     * @param computeUnit Compute unit: "npu", "gpu", "cpu", or "HTP0" (QAIRT)
-     * @param nGpuLayers Number of GPU layers for llama.cpp GPU mode
-     * @param isVlm Whether this is a vision-language model
-     */
-    suspend fun loadModel(
-        modelName: String,
-        runtimeId: String,
-        computeUnit: String,
-        nGpuLayers: Int = 0,
-        isVlm: Boolean = false
-    ): Boolean {
-        return withContext(Dispatchers.IO) {
-            // Get model paths from the manager
-            Timber.tag(TAG).d("loadModel: looking up paths for $modelName")
-            val paths = ModelManagerWrapper.getPaths(modelName)
-            if (paths == null) {
-                Timber.tag(TAG).e("Model paths not found for $modelName — download it first")
-                return@withContext false
-            }
-            Timber.tag(TAG).i("Model paths found: model_path=${paths.model_path}, mmproj_path=${paths.mmproj_path}, runtime_id=${paths.runtime_id}")
+    /** Forget the conversation, keep the model loaded. */
+    fun resetHistory() = synchronized(historyLock) { history.clear() }
 
-            // Use manifest runtime_id if available, otherwise use provided one
-            val resolvedRuntimeId = paths.runtime_id.ifEmpty { runtimeId }
+    /** Current history as plain text pairs (newest last), for persistence/debug. */
+    fun historyPairs(): List<Pair<String, String>> = synchronized(historyLock) { history.toList() }
 
-            val isQairt = resolvedRuntimeId == "qairt"
-
-            // Map computeUnit string to ComputeUnitValue enum
-            val computeUnitValue = when (computeUnit.lowercase()) {
-                "npu", "htp0" -> ComputeUnitValue.NPU
-                "gpu" -> ComputeUnitValue.GPU
-                "cpu" -> ComputeUnitValue.CPU
-                "hybrid" -> ComputeUnitValue.HYBRID
-                else -> ComputeUnitValue.NPU
-            }
-
-            // Configure model config based on runtime
-            val config = if (isQairt) {
-                // QAIRT requires minimal config
-                ModelConfig(
-                    nCtx = 0,
-                    nThreads = 0,
-                    nThreadsBatch = 0,
-                    nBatch = 0,
-                    nUBatch = 0,
-                    nSeqMax = 0,
-                    nGpuLayers = 0,
-                    chat_template_path = "",
-                    chat_template_content = "",
-                    spec_type = "",
-                    spec_draft_model = "",
-                    spec_n_max = 0,
-                    spec_n_min = 0,
-                    spec_p_min = 0f,
-                    power_mode = ""
-                )
-            } else {
-                ModelConfig(
-                    nCtx = if (isVlm) vlmContextSize(vlmVisionConfig) else 4096,
-                    nThreads = if (isVlm) 4 else 0,
-                    nThreadsBatch = 0,
-                    nBatch = if (isVlm) 2048 else 0,
-                    nUBatch = if (isVlm) 512 else 0,
-                    nSeqMax = 0,
-                    nGpuLayers = nGpuLayers,
-                    chat_template_path = "",
-                    chat_template_content = "",
-                    spec_type = "",
-                    spec_draft_model = "",
-                    spec_n_max = 0,
-                    spec_n_min = 0,
-                    spec_p_min = 0f,
-                    power_mode = ""
-                )
-            }
-
-            if (isVlm) {
-                // Load VLM
-                vlmVisionConfig = paths.mmproj_path?.takeIf { it.isNotEmpty() }?.let { GgufVisionReader.read(java.io.File(it)) }
-                vlmVisionConfig?.let {
-                    Timber.tag(TAG).d("vision tower: ${it.imageSize}px, patch ${it.patchSize}, merge ${it.spatialMergeSize} -> ${it.tokenCount} image tokens")
-                } ?: Timber.tag(TAG).w("no vision config from mmproj; preprocessing at 448")
-
-                val vlmCreateInput = VlmCreateInput(
-                    model_path = paths.model_path,
-                    mmproj_path = paths.mmproj_path ?: "",
-                    config = config,
-                    runtime_id = resolvedRuntimeId,
-                    compute_unit = computeUnitValue.name,
-                    vit_device_id = ""
-                )
-
-                vlmWrapper = VlmWrapper.Builder()
-                    .vlmCreateInput(vlmCreateInput)
-                    .build()
-                    .getOrThrow()
-
-                currentModelType = "vlm"
-                Timber.tag(TAG).i("VLM loaded with runtime: $resolvedRuntimeId, compute unit: $computeUnit")
-            } else {
-                // Load LLM
-                val llmCreateInput = LlmCreateInput(
-                    model_path = paths.model_path,
-                    tokenizer_path = paths.tokenizer_path ?: "",
-                    config = config,
-                    runtime_id = resolvedRuntimeId,
-                    compute_unit = computeUnitValue.name
-                )
-
-                llmWrapper = LlmWrapper.Builder()
-                    .llmCreateInput(llmCreateInput)
-                    .build()
-                    .getOrThrow()
-
-                currentModelType = "llm"
-                Timber.tag(TAG).i("LLM loaded with runtime: $resolvedRuntimeId, compute unit: $computeUnit")
-            }
-
-            currentModelId = modelName
-            currentRuntimeId = resolvedRuntimeId
-            currentComputeUnit = computeUnit
-
-            // Report active backend
-            val cu = computeUnit.lowercase()
-            val backendLabel = when {
-                isQairt -> "NPU_QAIRT"
-                cu == "npu" || cu == "htp0" -> "NPU_llama_cpp"
-                cu == "gpu" -> "GPU_llama_cpp"
-                cu == "cpu" -> "CPU_llama_cpp"
-                else -> "UNKNOWN"
-            }
-            onBackendSelected(backendLabel)
-
-            true
-        }
+    /** Restore persisted history at startup (model stays untouched). */
+    fun restoreHistory(pairs: List<Pair<String, String>>) = synchronized(historyLock) {
+        history.clear()
+        history.addAll(pairs)
     }
 
-    /**
-     * Generate text response from a prompt (LLM only).
-     */
-    suspend fun generateText(
-        prompt: String,
-        maxTokens: Int = 2048,
-        enableThinking: Boolean = false
-    ): GenieXResult {
-        val useVlm = vlmWrapper != null
-        if (!useVlm && llmWrapper == null) {
-            return GenieXResult.error("No LLM loaded")
+    // ------------------------------------------------------------- unload
+
+    /** Release the model. Only for process teardown; chat reloads on demand. */
+    suspend fun unload() {
+        wrapper?.let {
+            try { it.stopStream() } catch (_: Throwable) {}
+            try { it.destroy() } catch (_: Throwable) {}
         }
-
-        return withContext(Dispatchers.IO) {
-            val sb = StringBuilder()
-            var firstTokenTime: Long? = null
-            val startTime = System.currentTimeMillis()
-            var resultText: GenieXResult? = null
-
-            if (useVlm) {
-                // VLM text-only mode: use VlmWrapper
-                val message = com.geniex.sdk.bean.VlmChatMessage(
-                    role = "user",
-                    contents = mutableListOf<VlmContent>(
-                        VlmContent("text", prompt)
-                    ),
-                    toolCalls = emptyList(),
-                    toolCallId = "",
-                    toolName = "",
-                    reasoningContent = ""
-                )
-                val templateResult = vlmWrapper!!
-                    .applyChatTemplate(
-                        arrayOf(message),
-                        null, // tools
-                        false, // enable_thinking
-                        false // add_generation_prompt
-                    )
-                    .getOrThrow()
-                val generationConfig = GenerationConfig(
-                    maxTokens = maxTokens,
-                    stopWords = emptyArray(),
-                    stopCount = 0,
-                    samplerConfig = null,
-                    imagePaths = emptyArray(),
-                    imageCount = 0,
-                    audioPaths = emptyArray(),
-                    audioCount = 0,
-                    slidingWindow = false,
-                    slidingWindowNKeep = 0
-                )
-                vlmWrapper!!
-                    .generateStreamFlow(
-                        templateResult.formattedText,
-                        generationConfig
-                    )
-                    .collect { result ->
-                        when (result) {
-                            is LlmStreamResult.Token -> {
-                                if (firstTokenTime == null) {
-                                    firstTokenTime = System.currentTimeMillis()
-                                }
-                                sb.append(result.text)
-                            }
-                            is LlmStreamResult.Completed -> {
-                                val latencyMs = System.currentTimeMillis() - startTime
-                                val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                                val tokensPerSec = if (latencyMs > 0) {
-                                    (result.profile.generatedTokens * 1000.0 / latencyMs)
-                                } else 0.0
-                                resultText = GenieXResult(
-                                    text = sb.toString(),
-                                    backend = currentRuntimeId!!,
-                                    computeUnit = currentComputeUnit!!,
-                                    latencyMs = latencyMs,
-                                    ttftMs = ttftMs,
-                                    tokensPerSec = tokensPerSec,
-                                    tokensGenerated = result.profile.generatedTokens.toInt()
-                                )
-                            }
-                            is LlmStreamResult.Error -> {
-                                resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
-                            }
-                        }
-                    }
-            } else {
-                // LLM mode: use LlmWrapper (original code)
-                val templateResult = llmWrapper!!.applyChatTemplate(
-                    arrayOf(com.geniex.sdk.bean.ChatMessage("user", prompt)),
-                    null, // tools
-                    false, // enable_thinking
-                    false, // add_generation_prompt
-                    true // continue_final_message
-                ).getOrThrow()
-                val generationConfig = GenerationConfig(
-                    maxTokens = maxTokens,
-                    stopWords = emptyArray(),
-                    stopCount = 0,
-                    samplerConfig = null,
-                    imagePaths = emptyArray(),
-                    imageCount = 0,
-                    audioPaths = emptyArray(),
-                    audioCount = 0,
-                    slidingWindow = false,
-                    slidingWindowNKeep = 0
-                )
-                llmWrapper!!
-                    .generateStreamFlow(
-                        templateResult.formattedText,
-                        intArrayOf(), // token_ids
-                        floatArrayOf(), // logits
-                        0, // n_past
-                        generationConfig
-                    )
-                    .collect { result ->
-                        when (result) {
-                            is LlmStreamResult.Token -> {
-                                if (firstTokenTime == null) {
-                                    firstTokenTime = System.currentTimeMillis()
-                                }
-                                sb.append(result.text)
-                            }
-                            is LlmStreamResult.Completed -> {
-                                val latencyMs = System.currentTimeMillis() - startTime
-                                val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                                val tokensPerSec = if (latencyMs > 0) {
-                                    (result.profile.generatedTokens * 1000.0 / latencyMs)
-                                } else 0.0
-                                resultText = GenieXResult(
-                                    text = sb.toString(),
-                                    backend = currentRuntimeId!!,
-                                    computeUnit = currentComputeUnit!!,
-                                    latencyMs = latencyMs,
-                                    ttftMs = ttftMs,
-                                    tokensPerSec = tokensPerSec,
-                                    tokensGenerated = result.profile.generatedTokens.toInt()
-                                )
-                            }
-                            is LlmStreamResult.Error -> {
-                                resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
-                        }
-                    }
-                }
-            }
-
-            resultText ?: GenieXResult.error("Unexpected flow completion")
-        }
-    }
-
-    /**
-     * Generate response from image + text prompt (VLM only).
-     */
-    suspend fun generateWithImage(
-        imagePath: String,
-        prompt: String,
-        maxTokens: Int = 2048,
-        enableThinking: Boolean = false
-    ): GenieXResult {
-        if (vlmWrapper == null) {
-            return GenieXResult.error("No VLM loaded")
-        }
-
-        return withContext(Dispatchers.IO) {
-            val sb = StringBuilder()
-            var firstTokenTime: Long? = null
-            val startTime = System.currentTimeMillis()
-            var resultText: GenieXResult? = null
-
-            val contents = mutableListOf<VlmContent>()
-            contents.add(VlmContent("image", imagePath))
-            contents.add(VlmContent("text", prompt))
-
-            val message = VlmChatMessage(
-                role = "user",
-                contents = contents,
-                toolCalls = emptyList(),
-                toolCallId = "",
-                toolName = "",
-                reasoningContent = ""
-            )
-
-            val templateResult = vlmWrapper!!
-                .applyChatTemplate(
-                    arrayOf(message),
-                    null, // tools
-                    false, // enable_thinking
-                    false // add_generation_prompt
-                )
-                .getOrThrow()
-
-            val baseConfig = GenerationConfig(
-                maxTokens = maxTokens,
-                stopWords = emptyArray(),
-                stopCount = 0,
-                samplerConfig = null,
-                imagePaths = emptyArray(),
-                imageCount = 0,
-                audioPaths = emptyArray(),
-                audioCount = 0,
-                slidingWindow = false,
-                slidingWindowNKeep = 0
-            )
-
-            val configWithMedia = vlmWrapper!!.injectMediaPathsToConfig(
-                arrayOf(message),
-                baseConfig
-            )
-
-            vlmWrapper!!
-                .generateStreamFlow(
-                    templateResult.formattedText,
-                    configWithMedia
-                )
-                .collect { result ->
-                    when (result) {
-                        is LlmStreamResult.Token -> {
-                            if (firstTokenTime == null) {
-                                firstTokenTime = System.currentTimeMillis()
-                            }
-                            sb.append(result.text)
-                        }
-                        is LlmStreamResult.Completed -> {
-                            val latencyMs = System.currentTimeMillis() - startTime
-                            val ttftMs = firstTokenTime?.let { it - startTime } ?: 0L
-                            val tokensPerSec = if (latencyMs > 0) {
-                                (result.profile.generatedTokens * 1000.0 / latencyMs)
-                            } else 0.0
-                            resultText = GenieXResult(
-                                text = sb.toString(),
-                                backend = currentRuntimeId!!,
-                                computeUnit = currentComputeUnit!!,
-                                latencyMs = latencyMs,
-                                ttftMs = ttftMs,
-                                tokensPerSec = tokensPerSec,
-                                tokensGenerated = result.profile.generatedTokens.toInt()
-                            )
-                        }
-                        is LlmStreamResult.Error -> {
-                            resultText = GenieXResult.error(result.throwable.message ?: "Generation error")
-                        }
-                    }
-                }
-
-            resultText ?: GenieXResult.error("Unexpected flow completion")
-        }
-    }
-
-    /**
-     * Check if a model is downloaded and available.
-     */
-    suspend fun isModelAvailable(modelName: String): Boolean {
-        return withContext(Dispatchers.IO) {
-            val paths = ModelManagerWrapper.getPaths(modelName)
-            paths != null
-        }
-    }
-
-    /**
-     * Look up registry paths for a model; null (never throws) when not registered.
-     */
-    suspend fun getModelPathsOrNull(modelName: String): ModelPaths? {
-        return withContext(Dispatchers.IO) {
-            try {
-                ModelManagerWrapper.getPaths(modelName)
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "getPaths($modelName) failed: ${e.message}")
-                null
-            }
-        }
-    }
-
-    /**
-     * Unload current model.
-     */
-    suspend fun unloadModel() {
-        withContext(Dispatchers.IO) {
-            if (vlmWrapper != null) {
-                vlmWrapper!!.stopStream()
-                vlmWrapper!!.destroy()
-                vlmWrapper = null
-            }
-            if (llmWrapper != null) {
-                llmWrapper!!.stopStream()
-                llmWrapper!!.destroy()
-                llmWrapper = null
-            }
-            currentModelId = null
-            currentModelType = null
-            currentRuntimeId = null
-            currentComputeUnit = null
-            vlmVisionConfig = null
-            Timber.tag(TAG).i("Model unloaded")
-        }
-    }
-
-    fun isModelLoaded(): Boolean = llmWrapper != null || vlmWrapper != null
-    fun getCurrentModelId(): String? = currentModelId
-    fun getCurrentRuntimeId(): String? = currentRuntimeId
-    fun getCurrentComputeUnit(): String? = currentComputeUnit
-    fun isVlmLoaded(): Boolean = vlmWrapper != null
-
-    /**
-     * Calculate VLM context size based on vision config.
-     */
-    private fun vlmContextSize(vision: VlmVisionConfig?): Int {
-        val needed = (vision?.tokenCount ?: 0) + 2048
-        var ctx = 4096
-        while (ctx < needed) ctx *= 2
-        return ctx
-    }
-
-    /**
-     * Result of a GenieX inference.
-     */
-    data class GenieXResult(
-        val text: String,
-        val backend: String = "",
-        val computeUnit: String = "",
-        val latencyMs: Long = 0,
-        val ttftMs: Long = 0,
-        val tokensPerSec: Double = 0.0,
-        val tokensGenerated: Int = 0,
-        val isError: Boolean = false
-    ) {
-        companion object {
-            fun error(message: String): GenieXResult = GenieXResult(
-                text = "Error: $message",
-                isError = true
-            )
-        }
+        wrapper = null
+        isLoaded = false
+        resetHistory()
     }
 }
 
-/**
- * Vision config read from mmproj GGUF.
- */
-class VlmVisionConfig(
-    val imageSize: Int,
-    val patchSize: Int,
-    val spatialMergeSize: Int,
-    val tokenCount: Int
-)
+/** One chat turn result. */
+data class ChatReply(
+    val text: String,
+    val rawText: String = "",
+    val backend: String = "",
+    val loadMs: Long = 0,
+    val ttftMs: Long = 0,
+    val latencyMs: Long = 0,
+    val tokensGenerated: Int = 0,
+    val isError: Boolean = false
+) {
+    /** One-line backend + timing evidence shown under the reply. */
+    val statsLine: String
+        get() = if (isError) "" else
+            "$backend · load ${loadMs}ms · ttft ${ttftMs}ms · ${latencyMs}ms · ~${tokensGenerated}t"
 
-/**
- * Reads vision config from mmproj GGUF file.
- * Mirrors the logic from the GenieX demo app's GgufVisionReader.
- */
-class GgufVisionReader {
     companion object {
-        fun read(file: java.io.File): VlmVisionConfig? {
-            try {
-                val raf = java.io.RandomAccessFile(file, "r")
-                val magic = raf.readInt()
-                if (magic != 0x67677566) { // "gguf" in little-endian
-                    raf.close()
-                    return null
-                }
+        fun error(message: String): ChatReply =
+            ChatReply(text = "Error: $message", isError = true)
+    }
+}
 
-                val version = raf.readInt()
-                val tensorCount = raf.readLong()
-                val metadataKvCount = raf.readLong()
+/** System prompts. Aura identity: plain text conversation only. */
+object SystemPrompts {
+    const val AURA_CHAT: String =
+        "You are Aura, an on-device Android assistant running on this phone's NPU. " +
+            "Answer ordinary conversation directly with plain text, in one or two short " +
+            "sentences. Never output JSON, tool calls, or device instructions. " +
+            "You can open apps, URLs, prepare calls and texts only through the launcher's " +
+            "own command handling, never through your reply."
+}
 
-                // Skip tensor infos
-                for (i in 0 until tensorCount) {
-                    val nameLen = raf.readLong()
-                    raf.seek(raf.filePointer + nameLen)
-                    raf.readInt() // ggml_type
-                    val nDims = raf.readInt()
-                    for (d in 0 until nDims) {
-                        raf.readLong() // dim
-                    }
-                    val offset = raf.readLong()
-                    raf.seek(raf.filePointer + 8) // skip offset
-                }
+/**
+ * Reply post-processing. Pure functions, unit-tested in
+ * app/src/test/java/com/aetheria/aura/ChatFormatterTest.kt.
+ */
+object ChatFormatter {
 
-                // Read metadata
-                var imageSize = 0
-                var patchSize = 0
-                var spatialMergeSize = 0
-                var tokenCount = 0
+    /** Rough token estimate (Qwen BPE is ~4 chars/token for English text). */
+    fun estimateTokens(text: String): Int = (text.length + 3) / 4
 
-                for (i in 0 until metadataKvCount) {
-                    val keyLen = raf.readLong()
-                    val keyBytes = ByteArray(keyLen.toInt())
-                    raf.readFully(keyBytes)
-                    val key = String(keyBytes, kotlin.text.Charsets.UTF_8)
-
-                    val valueType = raf.readInt()
-                    when (key) {
-                        "mmproj.image_size" -> {
-                            if (valueType == 6) { // uint32
-                                imageSize = raf.readInt()
-                            }
-                        }
-                        "mmproj.patch_size" -> {
-                            if (valueType == 6) {
-                                patchSize = raf.readInt()
-                            }
-                        }
-                        "mmproj.spatial_merge_size" -> {
-                            if (valueType == 6) {
-                                spatialMergeSize = raf.readInt()
-                            }
-                        }
-                        else -> {
-                            // Skip other values
-                            when (valueType) {
-                                0, 1, 2, 3, 4, 5 -> raf.readLong() // int8-64
-                                6, 7 -> raf.readLong() // uint8-64
-                                8, 9 -> raf.readDouble() // float32/64
-                                10 -> { // bool
-                                    raf.readByte()
-                                }
-                                11 -> { // string
-                                    val len = raf.readLong()
-                                    raf.seek(raf.filePointer + len)
-                                }
-                                12 -> { // array
-                                    val arrType = raf.readInt()
-                                    val arrLen = raf.readLong()
-                                    // Skip array elements
-                                    when (arrType) {
-                                        0, 1, 2, 3, 4, 5, 6, 7 -> raf.seek(raf.filePointer + arrLen * 8)
-                                        8, 9 -> raf.seek(raf.filePointer + arrLen * 8)
-                                        10 -> raf.seek(raf.filePointer + arrLen)
-                                        11 -> {
-                                            repeat(arrLen.toInt()) {
-                                                val len = raf.readLong()
-                                                raf.seek(raf.filePointer + len)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                raf.close()
-
-                if (imageSize > 0 && patchSize > 0 && spatialMergeSize > 0) {
-                    tokenCount = (imageSize / patchSize) * (imageSize / patchSize) / (spatialMergeSize * spatialMergeSize)
-                    return VlmVisionConfig(imageSize, patchSize, spatialMergeSize, tokenCount)
-                }
-            } catch (e: Exception) {
-                Timber.tag("GgufVisionReader").w(e, "Failed to read vision config")
+    /** Remove THINK blocks (tolerates unclosed trailing blocks). */
+    fun stripThinking(text: String): String {
+        if (text.isEmpty()) return text
+        val openTag = "<" + "think" + ">"
+        val closeTag = "</" + "think" + ">"
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val open = text.indexOf(openTag, i)
+            if (open < 0) {
+                out.append(text, i, text.length)
+                break
             }
-            return null
+            if (open > i) out.append(text, i, open)
+            val close = text.indexOf(closeTag, open + openTag.length)
+            if (close < 0) {
+                // Unclosed think block at the end of a truncated reply: drop it.
+                break
+            }
+            i = close + closeTag.length
+            // Swallow one trailing newline left behind by the stripped block.
+            if (i < text.length && text[i] == '\n') i++
         }
+        return out.toString().trim()
+    }
+
+    /** Strip markdown to plain text for the chat bubble. */
+    fun stripMarkdown(text: String): String {
+        if (text.isEmpty()) return text
+        val lines = text.replace("\r\n", "\n").split("\n")
+        val sb = StringBuilder()
+        for (raw in lines) {
+            var line = raw
+            // Code fences
+            if (line.trimStart().startsWith("```")) continue
+            // Headings
+            line = line.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")
+            // Blockquote markers
+            line = line.replace(Regex("^\\s{0,3}>\\s?"), "")
+            // Bullet markers
+            line = line.replace(Regex("^\\s*[-*+]\\s+"), "")
+            // Bold / italic / strikethrough wrappers
+            line = line.replace("**", "").replace("__", "")
+            line = line.replace("~~", "")
+            // Inline code backticks
+            line = line.replace("`", "")
+            // Link/image syntax -> keep the label text
+            line = line.replace(Regex("!\\[([^]]*)]\\([^)]*\\)"), "$1")
+            line = line.replace(Regex("\\[([^]]*)]\\([^)]*\\)"), "$1")
+            // Horizontal rules
+            if (line.trim().let { it == "---" || it == "***" || it == "___" }) continue
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(line.trimEnd())
+        }
+        return sb.toString().trim()
     }
 }
