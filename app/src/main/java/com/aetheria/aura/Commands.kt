@@ -135,6 +135,112 @@ object Commands {
     /** Open a prefilled SMS for a contact name or number. The user taps send. */
     fun sendSms(a: Activity, who: String, body: String): String = sms(a, who.trim(), body)
 
+    // ---------------------------------------------------------- Chat20 device verbs
+
+    /** Flashlight / torch via the camera service. Requests CAMERA if needed. */
+    fun flashlight(a: Activity, on: Boolean): String {
+        if (a.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.CAMERA), 8)
+            return "Allow the camera (the torch lives on the camera) — say 'turn on flashlight' again."
+        }
+        return try {
+            val cm = a.getSystemService(android.content.Context.CAMERA_SERVICE)
+                as android.hardware.camera2.CameraManager
+            val id = cm.cameraIdList.firstOrNull()
+                ?: return "No camera found for the flashlight."
+            cm.setTorchMode(id, on)
+            if (on) "Flashlight on" else "Flashlight off"
+        } catch (e: Exception) {
+            "Flashlight failed: ${e.message}"
+        }
+    }
+
+    /** Do Not Disturb. Needs the notification-policy grant (one-time settings toggle). */
+    fun dnd(a: Activity, on: Boolean): String {
+        val nm = a.getSystemService(android.content.Context.NOTIFICATION_SERVICE)
+            as android.app.NotificationManager
+        if (!nm.isNotificationPolicyAccessGranted) {
+            a.startActivity(
+                android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            )
+            return "Grant Aura Do Not Disturb access in Settings, then ask again."
+        }
+        return try {
+            nm.setInterruptionFilter(
+                if (on) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+            )
+            if (on) "Do Not Disturb on" else "Do Not Disturb off"
+        } catch (e: Exception) {
+            "Do Not Disturb failed: ${e.message}"
+        }
+    }
+
+    /** Media volume: adjust up/down or mute/unmute. */
+    fun volume(a: Activity, dir: String): String {
+        val am = a.getSystemService(android.content.Context.AUDIO_SERVICE)
+            as android.media.AudioManager
+        return try {
+            val stream = android.media.AudioManager.STREAM_MUSIC
+            when (dir) {
+                "up" -> { am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, 0); "Volume up" }
+                "down" -> { am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, 0); "Volume down" }
+                "mute" -> { am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_MUTE, 0); "Muted" }
+                "unmute" -> {
+                    am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_UNMUTE, 0)
+                    "Unmuted"
+                }
+                else -> "I can only go up, down, mute or unmute."
+            }
+        } catch (e: Exception) {
+            "Volume failed: ${e.message}"
+        }
+    }
+
+    /**
+     * Wi-Fi: Android forbids apps toggling it directly since API 29, so this opens
+     * the Wi-Fi settings panel. The result says so honestly — no fake success.
+     */
+    fun wifi(a: Activity, target: String): String {
+        a.startActivity(
+            android.content.Intent("android.settings.panel.action.WIFI")
+        )
+        return "Opened the Wi-Fi panel — Android only lets apps toggle Wi-Fi from here."
+    }
+
+    /** Bluetooth: same story as Wi-Fi — opens the Bluetooth settings panel. */
+    fun bluetooth(a: Activity, target: String): String {
+        a.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        return "Opened Bluetooth settings — Android only lets apps toggle Bluetooth from here."
+    }
+
+    /** Share text through the system share sheet. */
+    fun share(a: Activity, text: String): String {
+        a.startActivity(
+            android.content.Intent.createChooser(
+                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, text)
+                },
+                "Share"
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        return "Share sheet open"
+    }
+
+    /** Screenshot via the accessibility global action (API 30+). */
+    fun screenshot(a: Activity): String {
+        val svc = com.aetheria.aura.accessibility.AuraAccessibilityService.instance
+            ?: return "Enable Aura's accessibility service in Settings first."
+        return if (svc.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+            )
+        ) "Screenshot taken — check your gallery." else "Screenshot refused by the system."
+    }
+
     private fun web(a: Activity, target: String, chrome: Boolean): String {
         val t = target.replace(Regex(" dot ", RegexOption.IGNORE_CASE), ".").trim()
         val isSite = Regex("\\.(com|org|net|gov|edu|io)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)

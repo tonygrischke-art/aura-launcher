@@ -122,6 +122,11 @@ object AgentLoop {
                     RoutedCommand.Local.Kind.OPEN_URL -> AuraAction.OpenUrl(routed.target)
                     RoutedCommand.Local.Kind.CALL -> AuraAction.Call(routed.target)
                     RoutedCommand.Local.Kind.SMS -> AuraAction.SendSms(routed.target, routed.body)
+                    // Device-control verbs are handled directly by the code
+                    // router (CommandRouter.run), never by the action loop.
+                    else -> return LoopStepResult.Error(
+                        "${routed.kind} is a code-routed device command, not an action-loop step"
+                    )
                 }
                 RoutedCommand.Chat -> return LoopStepResult.Error(
                     "Not a device command: '${initialCommand.take(50)}' — " +

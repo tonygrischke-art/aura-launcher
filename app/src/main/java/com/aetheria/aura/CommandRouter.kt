@@ -12,7 +12,23 @@ import android.app.Activity
 sealed class RoutedCommand {
     /** A command the code parsed and will run itself. Never asks the model. */
     data class Local(val kind: Kind, val target: String, val body: String? = null) : RoutedCommand() {
-        enum class Kind { OPEN_APP, OPEN_URL, CALL, SMS }
+        enum class Kind {
+            OPEN_APP, OPEN_URL, CALL, SMS,
+            /** target: "on" or "off" — the flashlight/torch. */
+            FLASHLIGHT,
+            /** target: "on" or "off" — Do Not Disturb. */
+            DND,
+            /** target: "up", "down", "mute", "unmute" — media volume. */
+            VOLUME,
+            /** target: "on"/"off", or "settings" when the OS forbids direct toggling. */
+            WIFI,
+            /** target: "on"/"off", or "settings" when the OS forbids direct toggling. */
+            BLUETOOTH,
+            /** target: the text to share. */
+            SHARE,
+            /** Screenshot of the current screen. */
+            SCREENSHOT
+        }
     }
 
     /** Not a command: the message is conversation and goes to the chat model. */
@@ -69,6 +85,66 @@ object CommandRouter {
         match("^(?:send (?:a )?(?:text|message) to|text|message)\\s+(.+)$")
             ?.let { rest -> return RoutedCommand.Local(RoutedCommand.Local.Kind.SMS, rest) }
 
+        // --- Device-control verbs (Chat20). All parsed in code; the model
+        // never sees them. Checked before the generic open/call patterns. ---
+
+        // Flashlight / torch. People say both orders: "turn on flashlight",
+        // "flashlight on", "turn the flashlight on", "turn flashlight on".
+        match("^(?:turn|switch|put)\\s+(on|off)\\s+(?:the\\s+)?(?:flashlight|torch|flash)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.FLASHLIGHT, it.lowercase()) }
+        match("^(?:turn|switch|put)?\\s*(?:the\\s+)?(?:flashlight|torch|flash)\\s+(on|off)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.FLASHLIGHT, it.lowercase()) }
+
+        // Do Not Disturb (both orders)
+        match("^(?:turn\\s+)?(on|off)\\s+(?:the\\s+)?(?:dnd|do not disturb)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.DND, it.lowercase()) }
+        match("^(?:turn\\s+)?(?:the\\s+)?(?:dnd|do not disturb)\\s+(on|off)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.DND, it.lowercase()) }
+        if (Regex("^silence(\\s+the)?\\s+phone$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.DND, "on")
+        if (Regex("^un-?silence$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.DND, "off")
+
+        // Volume / mute
+        match("^(?:turn\\s+)?(?:the\\s+)?volume\\s+(up|down)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.VOLUME, it.lowercase()) }
+        match("^(?:turn\\s+)?(up|down)\\s+(?:the\\s+)?volume$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.VOLUME, it.lowercase()) }
+        if (Regex("^(?:louder|quieter)$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(
+                RoutedCommand.Local.Kind.VOLUME,
+                if (c.startsWith("louder", true)) "up" else "down"
+            )
+        if (Regex("^mute$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.VOLUME, "mute")
+        if (Regex("^un-?mute$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.VOLUME, "unmute")
+
+        // Wi-Fi / Bluetooth: direct toggles are OS-forbidden for normal apps on
+        // modern Android, so these open the right settings panel instead.
+        // Both "turn on wifi" and "turn wifi on" route the same honest way.
+        match("^(?:turn\\s+)?(on|off)\\s+(?:the\\s+)?wifi$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.WIFI, settingsTarget(it)) }
+        match("^(?:turn\\s+)?(?:the\\s+)?wifi\\s+(on|off)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.WIFI, settingsTarget(it)) }
+        if (Regex("^wifi\\s+settings$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.WIFI, "settings")
+        match("^(?:turn\\s+)?(on|off)\\s+(?:the\\s+)?bluetooth$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.BLUETOOTH, settingsTarget(it)) }
+        match("^(?:turn\\s+)?(?:the\\s+)?bluetooth\\s+(on|off)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.BLUETOOTH, settingsTarget(it)) }
+        if (Regex("^bluetooth\\s+settings$", RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.BLUETOOTH, "settings")
+
+        // Share
+        match("^share\\s+(.+)$")
+            ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.SHARE, it) }
+
+        // Screenshot
+        if (Regex("^(?:take\\s+a?\\s*|get\\s+a?\\s*|capture(?:\\s+the)?\\s+)?screen\\s?shot$",
+                RegexOption.IGNORE_CASE).containsMatchIn(c))
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.SCREENSHOT, "")
+
         // "call me Tony" is a name request, never a request to dial a contact.
         // The engine independently blocks a model tool call for this phrasing too.
         if (Regex("^call\\s+me\\b", RegexOption.IGNORE_CASE).containsMatchIn(c)) {
@@ -106,5 +182,15 @@ object CommandRouter {
             } else {
                 Commands.sendSms(activity, local.target, local.body)
             }
+        RoutedCommand.Local.Kind.FLASHLIGHT -> Commands.flashlight(activity, local.target == "on")
+        RoutedCommand.Local.Kind.DND -> Commands.dnd(activity, local.target == "on")
+        RoutedCommand.Local.Kind.VOLUME -> Commands.volume(activity, local.target)
+        RoutedCommand.Local.Kind.WIFI -> Commands.wifi(activity, local.target)
+        RoutedCommand.Local.Kind.BLUETOOTH -> Commands.bluetooth(activity, local.target)
+        RoutedCommand.Local.Kind.SHARE -> Commands.share(activity, local.target)
+        RoutedCommand.Local.Kind.SCREENSHOT -> Commands.screenshot(activity)
     }
+
+    /** "on"/"off" would be a lie for Wi-Fi/BT: the OS forbids direct toggles. */
+    private fun settingsTarget(requested: String): String = "settings"
 }
