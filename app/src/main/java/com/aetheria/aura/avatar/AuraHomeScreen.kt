@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -395,7 +396,9 @@ fun AuraHomeScreen(
             }
         }
 
-        // 84dp glass dock: phone / messages / internet / camera
+        // 84dp glass dock: phone / messages / internet / camera.
+        // ONE canvas draws all four icons (child-Canvases in this Tree render
+        // intermittently; the single-canvas overlay is the proven-working path).
         Spacer(Modifier.height(16.dp))
         Box(Modifier.fillMaxWidth()) {
             Row(
@@ -404,16 +407,17 @@ fun AuraHomeScreen(
                     .height(84.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(28.dp))
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .border(1.dp, GlassBorder, RoundedCornerShape(28.dp)),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                DockButton(DockIcon.PHONE, "Phone") { launch(Intent(Intent.ACTION_DIAL)) }
-                DockButton(DockIcon.MESSAGE, "Messages") {
-                    launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
-                }
-                DockButton(DockIcon.GLOBE, "Internet") {
+                val slot = Modifier.weight(1f).fillMaxHeight()
+                Box(slot.clickable { launch(Intent(Intent.ACTION_DIAL)) })
+                Box(
+                    slot.clickable {
+                        launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
+                    }
+                )
+                Box(slot.clickable {
                     // Target the default browser explicitly so there is no chooser
                     // and no silent failure; fall back to any browser if it is gone.
                     val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
@@ -423,9 +427,26 @@ fun AuraHomeScreen(
                         view.setPackage(null)
                     }
                     launch(view)
-                }
-                DockButton(DockIcon.CAMERA, "Camera") {
-                    launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                })
+                Box(
+                    slot.clickable {
+                        launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                    }
+                )
+            }
+            // The single icon canvas, overlaid and pointer-transparent
+            Canvas(Modifier.matchParentSize()) {
+                val iconPx = 27.dp.toPx()
+                val s = iconPx / 24f
+                val cy = size.height / 2f
+                val cell = size.width / 4f
+                DockIcon.entries.forEachIndexed { i, icon ->
+                    val cx = cell * (i + 0.5f)
+                    translate(cx, cy) {
+                        scale(s) {
+                            drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
+                        }
+                    }
                 }
             }
             // single soft underglow bar beneath the dock
@@ -555,24 +576,6 @@ fun AuraHomeScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DockButton(icon: DockIcon, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Canvas(Modifier.size(27.dp)) {
-            val s = size.minDimension / 24f
-            scale(s) {
-                drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
             }
         }
     }
