@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.avatar.AuraMood
+import com.aetheria.aura.avatar.SettingsHubScreen
 import com.aetheria.aura.avatar.ChatMessage
 import com.aetheria.aura.actions.AuraAction
 import com.aetheria.aura.avatar.NvidiaSettingsScreen
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                 Surface(color = Color.Black) {
                     if (showSettings) {
                         BackHandler { showSettings = false }
-                        NvidiaSettingsScreen(onBack = { showSettings = false })
+                        SettingsHubScreen(onBack = { showSettings = false })
                     } else {
                         val mood = when {
                             recognizing -> AuraMood.LISTENING
