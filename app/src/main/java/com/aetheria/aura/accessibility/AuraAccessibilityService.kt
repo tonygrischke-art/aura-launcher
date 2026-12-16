@@ -52,8 +52,10 @@ class AuraAccessibilityService : AccessibilityService() {
     /** Handle accessibility events from the system. */
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 Log.d(TAG, "Window state changed detected")
+                publishScreenContext(event)
+            }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ->
                 Log.d(TAG, "Notification state changed detected")
             else ->
@@ -64,6 +66,38 @@ class AuraAccessibilityService : AccessibilityService() {
     /** Handle interrupt events. */
     override fun onInterrupt() {
         Log.d(TAG, "Accessibility interrupt received - clearing pending operations")
+    }
+
+    /**
+     * Publish the foreground app (plus a few raw text samples) to
+     * [com.aetheria.aura.ui.ScreenContextState] for the home screen's context
+     * chip. Never publishes Aura's own window, and never sends anything anywhere —
+     * it is local state only.
+     */
+    private fun publishScreenContext(event: AccessibilityEvent) {
+        try {
+            val pkg = event.packageName?.toString()
+            if (pkg.isNullOrBlank() || pkg == packageName) return
+            val pm = packageManager
+            val label = try {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            } catch (e: Exception) {
+                pkg
+            }
+            val samples = event.text
+                .mapNotNull { it?.toString() }
+                .filter { it.isNotBlank() }
+                .take(3)
+            com.aetheria.aura.ui.ScreenContextState.update(
+                com.aetheria.aura.ui.ScreenContext(
+                    packageName = pkg,
+                    appLabel = label,
+                    samples = samples
+                )
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "publishScreenContext failed: ${e.message}")
+        }
     }
 
     /** Dump the current window tree as a JSON string.

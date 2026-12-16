@@ -45,6 +45,38 @@ class MainActivity : ComponentActivity() {
                 val vm: ChatViewModel = viewModel()
                 val messages by vm.messages.collectAsStateWithLifecycle()
                 val busy by vm.busy.collectAsStateWithLifecycle()
+                val screenContext by com.aetheria.aura.ui.ScreenContextState.current
+                    .collectAsStateWithLifecycle()
+
+                // "what's here?" — reads the visible screen text in code (no model),
+                // via the accessibility dump. Honest failure when the service is off.
+                val onScreenContextClick: () -> Unit = {
+                    val svc = com.aetheria.aura.accessibility.AuraAccessibilityService.instance
+                    if (svc == null) {
+                        vm.appendLocal(
+                            false,
+                            "Turn on Aura's accessibility service in Settings first."
+                        )
+                    } else {
+                        try {
+                            val dump = svc.dumpScreen()
+                            val arr = org.json.JSONArray(dump ?: "[]")
+                            val texts = mutableListOf<String>()
+                            for (i in 0 until arr.length()) {
+                                val t = arr.getJSONObject(i).optString("text", "")
+                                if (t.isNotBlank() && texts.none { it.equals(t, true) }) texts.add(t)
+                                if (texts.size >= 12) break
+                            }
+                            vm.appendLocal(
+                                false,
+                                if (texts.isEmpty()) "Nothing readable on screen."
+                                else "On screen: " + texts.joinToString(" · ")
+                            )
+                        } catch (e: Exception) {
+                            vm.appendLocal(false, "Screen read failed: ${e.message}")
+                        }
+                    }
+                }
 
                 fun submit() {
                     val cmd = input.trim()
@@ -138,6 +170,8 @@ class MainActivity : ComponentActivity() {
                             onMic = onMicTap,
                             status = status,
                             messages = messages,
+                            screenContext = screenContext,
+                            onScreenContextClick = onScreenContextClick,
                             onGearClicked = { showSettings = true }
                         )
                     }

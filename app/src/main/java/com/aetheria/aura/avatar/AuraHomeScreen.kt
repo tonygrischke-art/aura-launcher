@@ -163,6 +163,8 @@ fun AuraHomeScreen(
     modifier: Modifier = Modifier,
     onGearClicked: () -> Unit = {},
     messages: List<ChatMessage> = emptyList(),
+    screenContext: com.aetheria.aura.ui.ScreenContext? = null,
+    onScreenContextClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
@@ -208,6 +210,42 @@ fun AuraHomeScreen(
             ) {
                 Text("⚙", color = AuraColors.Cyan, fontSize = 22.sp)
             }
+        }
+
+        // Chat20 B: context chip — the app you're actually in, from real
+        // accessibility window events. Tap reads its visible text into chat.
+        if (screenContext != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GlassBg)
+                    .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                    .clickable { onScreenContextClick() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(AuraColors.Mint)
+                )
+                Spacer(Modifier.size(9.dp))
+                Text(
+                    "You're in: ${screenContext.appLabel}",
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
+                )
+                Text(
+                    "what's here?",
+                    color = AuraColors.Cyan.copy(alpha = 0.7f),
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(8.dp))
         }
 
         // Brief slot: idle-only, expandable; hidden once the conversation starts
