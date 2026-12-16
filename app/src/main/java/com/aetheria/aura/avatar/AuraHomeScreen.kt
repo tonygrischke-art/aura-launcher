@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,14 +53,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.core.graphics.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,28 +79,64 @@ data class ChatMessage(
 private val GlassBg = Color(0x0AFFFFFF)
 private val GlassBorder = Color(0x4738BDF8)
 
-/** Thin-stroke icons parsed from SVG path data and drawn on a Canvas (24x24 viewport). */
-private fun iconPaths(vararg data: String): List<Path> =
-    data.map { PathParser.createPathFromPathData(it).asComposePath() }
+private enum class DockIcon { PHONE, MESSAGE, GLOBE, CAMERA }
 
-private val PhoneIconPaths: List<Path> by lazy {
-    iconPaths("M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z")
-}
-private val MessageIconPaths: List<Path> by lazy {
-    iconPaths("M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z")
-}
-private val GlobeIconPaths: List<Path> by lazy {
-    iconPaths(
-        "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z",
-        "M2 12h20",
-        "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
-    )
-}
-private val CameraIconPaths: List<Path> by lazy {
-    iconPaths(
-        "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z",
-        "M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"
-    )
+/**
+ * Dock icons drawn from primitives only (no path parsing): the PathParser ->
+ * asComposePath -> drawPath chain silently renders nothing on this device,
+ * while direct draw primitives work (see CommandIcon below).
+ */
+private fun DrawScope.drawDockIcon(icon: DockIcon, col: Color) {
+    val sw = 1.6f
+    when (icon) {
+        DockIcon.PHONE -> {
+            // stylized handset: a diagonal pill
+            rotate(45f) {
+                drawRoundRect(
+                    color = col,
+                    topLeft = Offset(7.5f, 8.5f),
+                    size = Size(9f, 7f),
+                    cornerRadius = CornerRadius(3.5f, 3.5f),
+                    style = Stroke(width = sw)
+                )
+            }
+        }
+        DockIcon.MESSAGE -> {
+            // speech bubble + tail
+            drawRoundRect(
+                color = col,
+                topLeft = Offset(3f, 5f),
+                size = Size(18f, 12f),
+                cornerRadius = CornerRadius(3.5f, 3.5f),
+                style = Stroke(width = sw)
+            )
+            drawLine(col, Offset(9f, 16.8f), Offset(6f, 21f), sw, StrokeCap.Round)
+            drawLine(col, Offset(12f, 16.8f), Offset(10f, 21f), sw, StrokeCap.Round)
+        }
+        DockIcon.GLOBE -> {
+            drawCircle(col, radius = 9f, center = Offset(12f, 12f), style = Stroke(width = sw))
+            drawLine(col, Offset(3f, 12f), Offset(21f, 12f), sw, StrokeCap.Round)
+            drawOval(
+                color = col,
+                topLeft = Offset(12f, 3.5f),
+                size = Size(0.01f, 17f),
+                style = Stroke(width = sw)
+            )
+        }
+        DockIcon.CAMERA -> {
+            drawRoundRect(
+                color = col,
+                topLeft = Offset(3f, 7f),
+                size = Size(18f, 12f),
+                cornerRadius = CornerRadius(2.5f, 2.5f),
+                style = Stroke(width = sw)
+            )
+            drawLine(col, Offset(9f, 7f), Offset(9f, 4.5f), sw, StrokeCap.Round)
+            drawLine(col, Offset(9f, 4.5f), Offset(15f, 4.5f), sw, StrokeCap.Round)
+            drawLine(col, Offset(15f, 4.5f), Offset(15f, 7f), sw, StrokeCap.Round)
+            drawCircle(col, radius = 4f, center = Offset(12f, 13f), style = Stroke(width = sw))
+        }
+    }
 }
 
 private fun stateLabel(mood: AuraMood): String = when (mood) {
@@ -373,11 +409,11 @@ fun AuraHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                DockButton(PhoneIconPaths, "Phone") { launch(Intent(Intent.ACTION_DIAL)) }
-                DockButton(MessageIconPaths, "Messages") {
+                DockButton(DockIcon.PHONE, "Phone") { launch(Intent(Intent.ACTION_DIAL)) }
+                DockButton(DockIcon.MESSAGE, "Messages") {
                     launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
                 }
-                DockButton(GlobeIconPaths, "Internet") {
+                DockButton(DockIcon.GLOBE, "Internet") {
                     // Target the default browser explicitly so there is no chooser
                     // and no silent failure; fall back to any browser if it is gone.
                     val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
@@ -388,7 +424,7 @@ fun AuraHomeScreen(
                     }
                     launch(view)
                 }
-                DockButton(CameraIconPaths, "Camera") {
+                DockButton(DockIcon.CAMERA, "Camera") {
                     launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 }
             }
@@ -408,12 +444,15 @@ fun AuraHomeScreen(
             }
         }
 
-        // Swipe-up handle: opens the app drawer
+        // Swipe-up handle: DRAG to open the drawer (a stray tap can't open it
+        // over the ask bar anymore — that was the 'clicking the bar opens apps' bug)
         Box(
             Modifier
                 .padding(top = 15.dp)
                 .size(width = 120.dp, height = 16.dp)
-                .clickable { drawerOpen = true },
+                .pointerInput(Unit) {
+                    detectDragGestures(onDragEnd = { drawerOpen = true }) { _, _ -> }
+                },
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -452,6 +491,8 @@ fun AuraHomeScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .fillMaxHeight(0.72f)
+                    // stops above the dock+handle: ask bar and dock stay usable while open
+                    .padding(bottom = 124.dp)
                     .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
                     .background(Color(0xF00A0E16))
                     .border(1.dp, GlassBorder, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
@@ -520,7 +561,7 @@ fun AuraHomeScreen(
 }
 
 @Composable
-private fun DockButton(paths: List<Path>, label: String, onClick: () -> Unit) {
+private fun DockButton(icon: DockIcon, label: String, onClick: () -> Unit) {
     Column(
         Modifier
             .clip(RoundedCornerShape(18.dp))
@@ -531,17 +572,7 @@ private fun DockButton(paths: List<Path>, label: String, onClick: () -> Unit) {
         Canvas(Modifier.size(27.dp)) {
             val s = size.minDimension / 24f
             scale(s) {
-                paths.forEach { p ->
-                    drawPath(
-                        p,
-                        Color(0xFFE2E8F0).copy(alpha = 0.92f),
-                        style = Stroke(
-                            width = 1.6f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
-                }
+                drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
             }
         }
     }
