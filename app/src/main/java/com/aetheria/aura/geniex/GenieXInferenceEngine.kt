@@ -53,7 +53,16 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         /** Trim history to stay this far under the context limit. */
         const val CONTEXT_TOKEN_LIMIT = 3072
 
-        private const val MAX_GENERATION_TOKENS = 512
+        /**
+         * Qwen3 with thinking on burns tokens before the answer; 512 cut turns
+         * off mid-reasoning (all-, empty display). 1024 leaves room for both
+         * phases inside the bundle's 4096 context (history trims at 3072).
+         */
+        private const val MAX_GENERATION_TOKENS = 1024
+
+        /** Shown when the whole reply was reasoning that hit the token cap. */
+        const val ALL_THINKING_MESSAGE: String =
+            "(the model used every token on reasoning and got cut off — nothing to show. Ask again.)"
 
         @Volatile
         private var INSTANCE: GenieXInferenceEngine? = null
@@ -238,6 +247,12 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         val latencyMs = System.currentTimeMillis() - startMs
         val clean = ChatFormatter.stripThinking(rawReply)
         val display = ChatFormatter.stripMarkdown(clean)
+        // The user saw a paragraph flash then vanish: the whole reply was
+        // reasoning (maxTokens cut it before the answer). Show the honest
+        // line instead of an empty bubble — never fake, never blank.
+        val finalText = display.ifEmpty {
+            if (rawReply.isNotBlank()) ALL_THINKING_MESSAGE else ""
+        }
 
         // Record the turn for the NEXT message's context. The model sees its
         // own clean text (minus think blocks); the UI shows the stripped text.
@@ -248,7 +263,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
 
         lastError = null
         ChatReply(
-            text = display,
+            text = finalText,
             rawText = rawReply,
             backend = "NPU (QNN/HTP)",
             loadMs = lastLoadMs,
