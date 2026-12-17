@@ -42,11 +42,12 @@ object SidebarStore {
     const val FILE_NAME = "sidebar.json"
 
     /** The rail's own slot cap (plus the always-present Edit trigger). */
-    const val MAX_SLOTS = 5
+    const val MAX_SLOTS = 6
 
     /**
-     * Defaults (dark cyan aesthetic, most-used first). The first four are
-     * app slots with no package: they launch by the implicit intents the
+     * Defaults — exactly the user's design spec sheet (Screen 1):
+     * Phone, Text, Web, Camera, Termux, Voice. The first four are app
+     * slots with no package: they launch by the implicit intents the
      * hard-coded dock used (see defaultIntents in AuraHomeScreen).
      */
     fun defaults(): List<SidebarSlot> = listOf(
@@ -54,6 +55,8 @@ object SidebarStore {
         SidebarSlot("text", "Text", SidebarSlot.KIND_APP),
         SidebarSlot("web", "Web", SidebarSlot.KIND_APP),
         SidebarSlot("camera", "Camera", SidebarSlot.KIND_APP),
+        SidebarSlot("termux", "Termux", SidebarSlot.KIND_ACTION,
+            actionId = SidebarSlot.ACTION_TERMUX),
         SidebarSlot("voice", "Voice", SidebarSlot.KIND_ACTION,
             actionId = SidebarSlot.ACTION_VOICE)
     )

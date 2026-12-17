@@ -1529,7 +1529,7 @@ private fun SlotGlyph(slot: SidebarSlot) {
         slot.actionId == SidebarSlot.ACTION_CHATS ->
             Text("☰", color = AuraColors.Cyan, fontSize = 15.sp)
         slot.actionId == SidebarSlot.ACTION_VOICE -> CommandIcon(sendMode = false)
-        slot.actionId == SidebarSlot.ACTION_TERMUX ->
+        slot.actionId == SidebarSlot.ACTION_TERMUX || slot.id == "termux" ->
             Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
         slot.kind == SidebarSlot.KIND_APP -> Text(
             slot.label.take(1).uppercase(),
@@ -1540,8 +1540,8 @@ private fun SlotGlyph(slot: SidebarSlot) {
 }
 
 /**
- * Chat33: the recent-chats list — the shell's entry point. The home screen
- * opens here, so the app never re-opens mid-conversation over your shoulder.
+ * Chat33: the Chats view (design spec Screen 2) — reached from the main
+ * screen's header. Back arrow returns to the main screen.
  */
 @Composable
 fun ChatsScreen(
@@ -1549,6 +1549,7 @@ fun ChatsScreen(
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onDelete: (String) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -1561,12 +1562,22 @@ fun ChatsScreen(
             .padding(horizontal = 20.dp)
     ) {
         Column(Modifier.fillMaxSize()) {
-            Text(
-                "Chats",
-                color = Color.White.copy(alpha = 0.9f),
-                fontSize = 22.sp,
-                modifier = Modifier.padding(vertical = 12.dp)
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "←", color = AuraColors.Cyan, fontSize = 20.sp,
+                    modifier = Modifier
+                        .clickable { onBack() }
+                        .padding(end = 14.dp)
+                )
+                Text(
+                    "Chats",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 22.sp
+                )
+            }
             // + New chat
             Row(
                 Modifier

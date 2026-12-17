@@ -68,10 +68,11 @@ class MainActivity : ComponentActivity() {
                 var showSettings by remember { mutableStateOf(false) }
                 var recognizing by remember { mutableStateOf(false) }
 
-                // Chat33: the shell OPENS on the recent-chats list. Entering a
-                // chat is a choice; nothing opens a transcript over your
-                // shoulder by default.
-                var showChats by remember { mutableStateOf(true) }
+                // Chat33 + design spec: the shell OPENS on the main screen (chat
+                // inline, per the Screen 1 spec sheet); the Chats view is one
+                // tap away via the header. On a cold start the most recent
+                // conversation is opened so you continue where you left off.
+                var showChats by remember { mutableStateOf(false) }
                 var chatMinimized by remember { mutableStateOf(false) }
                 var chatTitle by remember { mutableStateOf("") }
 
@@ -101,6 +102,15 @@ class MainActivity : ComponentActivity() {
                 fun backToChats() {
                     chats = vm.conversations()
                     showChats = true
+                }
+
+                // Cold start (design spec): the main screen opens with the
+                // most recent conversation ready — never a blank shell.
+                LaunchedEffect(Unit) {
+                    if (vm.currentConversationId() == null) {
+                        val recent = vm.conversations().firstOrNull()
+                        if (recent != null) openChat(recent.id) else startNewChat()
+                    }
                 }
                 val screenContext by com.aetheria.aura.ui.ScreenContextState.current
                     .collectAsStateWithLifecycle()
@@ -323,6 +333,7 @@ class MainActivity : ComponentActivity() {
                             conversations = chats,
                             onOpen = { openChat(it) },
                             onNew = { startNewChat() },
+                            onBack = { showChats = false },
                             onDelete = {
                                 vm.deleteConversation(it)
                                 chats = vm.conversations()
