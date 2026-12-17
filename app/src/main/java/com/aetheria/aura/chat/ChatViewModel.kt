@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aetheria.aura.avatar.ChatMessage
 import com.aetheria.aura.geniex.GenieXInferenceEngine
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -27,6 +28,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val engine = GenieXInferenceEngine.getInstance(application)
     private val store = ChatHistoryStore(application)
+    private var currentJob: Job? = null
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
@@ -71,7 +73,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val bubbleIndex = _messages.value.size
         append(ChatMessage(fromUser = false, text = ""))
 
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             val reply = try {
                 engine.chat(text) { token ->
                     _messages.update { list ->
@@ -103,6 +105,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _busy.value = false
             store.save(_messages.value)
         }
+        currentJob = job
+    }
+
+    /** Stop the in-flight generation immediately (stop button / "Aura, stop"). */
+    fun stop() {
+        currentJob?.cancel()
+        viewModelScope.launch { engine.stopGeneration() }
+        _busy.value = false
     }
 
     /** Add a message produced outside the model (local command results, errors). */

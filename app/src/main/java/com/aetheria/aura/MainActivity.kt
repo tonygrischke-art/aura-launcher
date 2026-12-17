@@ -106,6 +106,14 @@ class MainActivity : ComponentActivity() {
                     input = ""
                     status = null
 
+                    // Stage 2: "stop" / "Aura, stop" cancels generation immediately.
+                    if (cmd.equals("stop", true) || cmd.equals("aura stop", true) ||
+                        cmd.equals("cancel", true)
+                    ) {
+                        vm.stop()
+                        return
+                    }
+
                     // Stage 1: "retry" re-runs the last chat turn on an error.
                     if (cmd.equals("retry", true) && vm.lastChatText != null) {
                         vm.submitChat(vm.lastChatText!!)
@@ -241,6 +249,7 @@ class MainActivity : ComponentActivity() {
                             messages = messages,
                             screenContext = screenContext,
                             onScreenContextClick = onScreenContextClick,
+                            onStop = { vm.stop() },
                             onGearClicked = { showSettings = true }
                         )
                     }

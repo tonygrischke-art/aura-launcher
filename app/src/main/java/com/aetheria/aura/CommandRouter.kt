@@ -171,7 +171,18 @@ object CommandRouter {
     }
 
     /** Run a locally parsed command. Returns the text to show in the chat bubble. */
-    fun run(activity: Activity, local: RoutedCommand.Local): String = when (local.kind) {
+    fun run(activity: Activity, local: RoutedCommand.Local): String {
+        val result = dispatch(activity, local)
+        // Stage 2: action history — every executed local command is logged.
+        try {
+            java.io.File(activity.filesDir, "action_log.txt").appendText(
+                "${System.currentTimeMillis()} ${local.kind} ${local.target} -> $result\n"
+            )
+        } catch (_: Throwable) {}
+        return result
+    }
+
+    private fun dispatch(activity: Activity, local: RoutedCommand.Local): String = when (local.kind) {
         RoutedCommand.Local.Kind.OPEN_APP -> Commands.openApp(activity, local.target)
         RoutedCommand.Local.Kind.OPEN_URL -> Commands.openUrl(activity, local.target)
         RoutedCommand.Local.Kind.CALL -> Commands.call(activity, local.target)

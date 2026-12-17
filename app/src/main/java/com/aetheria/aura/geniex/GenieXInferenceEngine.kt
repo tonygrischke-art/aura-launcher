@@ -322,6 +322,11 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
 
     // ------------------------------------------------------------- unload
 
+    /** Cancel the in-flight generation immediately (the stop button / "Aura, stop"). */
+    suspend fun stopGeneration() {
+        try { wrapper?.stopStream() } catch (_: Throwable) {}
+    }
+
     /** Release the model. Only for process teardown; chat reloads on demand. */
     suspend fun unload() {
         wrapper?.let {
@@ -348,7 +353,7 @@ data class ChatReply(
     /** One-line backend + timing evidence shown under the reply. */
     val statsLine: String
         get() = if (isError) "" else
-            "$backend · load ${loadMs}ms · ttft ${ttftMs}ms · ${latencyMs}ms · ~${tokensGenerated}t"
+            "On device · $backend · load ${loadMs}ms · ttft ${ttftMs}ms · ${latencyMs}ms · ~${tokensGenerated}t"
 
     companion object {
         fun error(message: String): ChatReply =

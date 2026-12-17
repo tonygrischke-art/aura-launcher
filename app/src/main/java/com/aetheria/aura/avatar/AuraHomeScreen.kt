@@ -165,6 +165,7 @@ fun AuraHomeScreen(
     messages: List<ChatMessage> = emptyList(),
     screenContext: com.aetheria.aura.ui.ScreenContext? = null,
     onScreenContextClick: () -> Unit = {},
+    onStop: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
@@ -200,6 +201,41 @@ fun AuraHomeScreen(
                 fontSize = 11.sp
             )
             Spacer(Modifier.weight(1f))
+            // Stage 2: stop button — cancels generation immediately.
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.08f))
+                    .clickable { onStop() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("stop", color = AuraColors.Amber.copy(alpha = 0.9f), fontSize = 12.sp)
+            }
+            Spacer(Modifier.size(6.dp))
+            // Stage 2: action history — last executed commands to the clipboard.
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .clickable {
+                        val f = java.io.File(context.filesDir, "action_log.txt")
+                        val text = if (f.exists()) f.readLines().takeLast(10)
+                            .joinToString("\n") else "no actions yet"
+                        val cm = context.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE
+                        ) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("aura_action_log", text))
+                        android.widget.Toast.makeText(
+                            context, "Action history copied", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("hist", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
+            }
+            Spacer(Modifier.size(6.dp))
             // Stage 1: copy the last crash/error text to the clipboard.
             Box(
                 Modifier
