@@ -1,6 +1,7 @@
 package com.aetheria.aura.geniex
 
 import android.content.Context
+import android.util.Log
 import com.geniex.sdk.GenieXSdk
 import com.geniex.sdk.LlmWrapper
 import com.geniex.sdk.bean.ChatMessage
@@ -231,6 +232,15 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         }
 
         val config = GenerationConfig(maxTokens = MAX_GENERATION_TOKENS)
+        Log.i(
+            TAG,
+            "PROMPT len=${formatted.length} historyPairs=${history.size} " +
+                "maxTokensParam=$maxTokens effectiveMaxTokens=${config.maxTokens} " +
+                "sampler=genie_config(0.8/40/0.95,seed42)"
+        )
+        Log.i(TAG, "PROMPT_HEAD >>> ${formatted.take(300)}")
+        Log.i(TAG, "PROMPT_TAIL >>> ${formatted.takeLast(300)}")
+        appendDebugLog("=== PROMPT len=${formatted.length} historyPairs=${history.size} ===\n$formatted\n")
         val sb = StringBuilder()
         var firstTokenMs = 0L
         var streamError: ChatReply? = null
@@ -261,6 +271,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         val rawReply = sb.toString()
         val latencyMs = System.currentTimeMillis() - startMs
         val clean = ChatFormatter.stripThinking(rawReply)
+        val prevAssistant = synchronized(historyLock) {
+            history.lastOrNull { it.first == "assistant" }?.second
+        }
+        Log.i(
+            TAG,
+            "REPLY user='${userMessage.take(60)}' rawLen=${rawReply.length} " +
+                "cleanLen=${clean.length} tokens~${ChatFormatter.estimateTokens(rawReply)} " +
+                "sameAsPrevAssistant=${clean.isNotBlank() && clean == prevAssistant}"
+        )
+        Log.i(TAG, "REPLY_TEXT >>> ${rawReply.take(400)}")
+        appendDebugLog("=== REPLY user='${userMessage.take(120)}' ===\n$rawReply\n")
         val display = ChatFormatter.stripMarkdown(clean)
         // The user saw a paragraph flash then vanish: the whole reply was
         // reasoning (maxTokens cut it before the answer). Show the honest
@@ -310,6 +331,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
 
     /** Forget the conversation, keep the model loaded. */
     fun resetHistory() = synchronized(historyLock) { history.clear() }
+
+    /**
+     * Debug evidence sink for prompt/reply forensics (Chat27 diagnosis).
+     * Appends to app-private files/prompt_debug.log — pulled with
+     * run-as cat after a session. Never contains keys, never the model.
+     */
+    private fun appendDebugLog(text: String) {
+        try {
+            File(context.filesDir, "prompt_debug.log").appendText(text)
+        } catch (_: Throwable) {}
+    }
 
     /** Current history as plain text pairs (newest last), for persistence/debug. */
     fun historyPairs(): List<Pair<String, String>> = synchronized(historyLock) { history.toList() }

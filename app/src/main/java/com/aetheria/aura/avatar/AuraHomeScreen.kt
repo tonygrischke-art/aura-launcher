@@ -474,7 +474,10 @@ fun AuraHomeScreen(
             RiftCanvas(mood, modifier = Modifier.fillMaxSize())
             if (messages.isNotEmpty()) {
                 val list = rememberLazyListState()
-                LaunchedEffect(messages.size) { list.animateScrollToItem(messages.size - 1) }
+                // Follow the stream: re-scroll on EVERY message-list change
+                // (new bubble AND token appends), not just on a new message —
+                // otherwise a growing reply is clipped below the viewport.
+                LaunchedEffect(messages) { list.animateScrollToItem(messages.size - 1) }
                 LazyColumn(
                     Modifier
                         .align(Alignment.BottomCenter)
