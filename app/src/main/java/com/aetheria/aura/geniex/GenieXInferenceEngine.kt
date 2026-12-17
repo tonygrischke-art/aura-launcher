@@ -188,12 +188,19 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         // reasoning and left nothing to show). Auto-retry once with a larger
         // budget instead of telling the user to "ask again".
         val first = runTurn(w, messages, message, onToken, enableThinking = false)
-        if (first.isError || first.text.isNotBlank()) return first
+        if (first.isError || first.text.isNotBlank()) {
+            recordTurnLocked(message, first)
+            return first
+        }
 
+        // Empty display (all thinking, hit the cap): retry once with a
+        // bigger budget. The turn is recorded ONCE, from the retry's
+        // reply — never twice, never with empty text.
         val retry = runTurn(
             w, messages, message, onToken,
             enableThinking = false, maxTokens = MAX_GENERATION_TOKENS + 512
         )
+        recordTurnLocked(message, retry)
         return if (retry.text.isNotBlank()) retry
         else first.copy(text = "(no reply text)")
     }
@@ -231,7 +238,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             return@withContext ChatReply.error(lastError!!)
         }
 
-        val config = GenerationConfig(maxTokens = MAX_GENERATION_TOKENS)
+        val config = GenerationConfig(maxTokens = maxTokens)
         Log.i(
             TAG,
             "PROMPT len=${formatted.length} historyPairs=${history.size} " +
@@ -290,12 +297,10 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             if (rawReply.isNotBlank()) ALL_THINKING_MESSAGE else ""
         }
 
-        // Record the turn for the NEXT message's context. The model sees its
-        // own clean text (minus think blocks); the UI shows the stripped text.
-        synchronized(historyLock) {
-            history.add(Pair("user", userMessage))
-            history.add(Pair("assistant", clean))
-        }
+        // The turn is NOT recorded here — chat() records it exactly once
+        // (see recordTurnLocked). Recording inside runTurn double-recorded
+        // the retry path and fed empty replies back into the prompt, which
+        // is the proven cause of the repeated-reply latch (Chat27).
 
         lastError = null
         ChatReply(
@@ -333,6 +338,26 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     fun resetHistory() = synchronized(historyLock) { history.clear() }
 
     /**
+     * Record ONE conversational turn. Called by chat() only — never twice
+     * per turn. Blank replies are never recorded (an empty assistant turn
+     * in the context teaches the model to answer with nothing), and a
+     * reply identical to the previous assistant text is dropped: feeding
+     * the same sentence back is what latched the model into repeating it
+     * byte-for-byte (proven via prompt_debug.log, Chat27).
+     */
+    private fun recordTurnLocked(userMessage: String, reply: ChatReply) {
+        if (reply.isError) return
+        val assistantText = ChatFormatter.stripThinking(reply.rawText)
+        if (assistantText.isBlank()) return
+        synchronized(historyLock) {
+            val lastAssistant = history.lastOrNull { it.first == "assistant" }?.second
+            if (lastAssistant == assistantText) return
+            history.add(Pair("user", userMessage))
+            history.add(Pair("assistant", assistantText))
+        }
+    }
+
+    /**
      * Debug evidence sink for prompt/reply forensics (Chat27 diagnosis).
      * Appends to app-private files/prompt_debug.log — pulled with
      * run-as cat after a session. Never contains keys, never the model.
@@ -346,10 +371,25 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     /** Current history as plain text pairs (newest last), for persistence/debug. */
     fun historyPairs(): List<Pair<String, String>> = synchronized(historyLock) { history.toList() }
 
-    /** Restore persisted history at startup (model stays untouched). */
+    /**
+     * Restore persisted history at startup (model stays untouched).
+     * Sanitizes the poisoned-transcript artifacts found in Chat27 forensics:
+     * blank assistant turns, double-recorded user messages (the old retry
+     * path), and runs of identical replies. The UI transcript is untouched.
+     */
     fun restoreHistory(pairs: List<Pair<String, String>>) = synchronized(historyLock) {
+        val sanitized = mutableListOf<Pair<String, String>>()
+        for ((role, text) in pairs) {
+            if (text.isBlank()) continue
+            val last = sanitized.lastOrNull()
+            if (role == "user" && last != null && last.first == "user") continue
+            if (role == "assistant" && last != null &&
+                last.first == "assistant" && last.second == text
+            ) continue
+            sanitized.add(role to text)
+        }
         history.clear()
-        history.addAll(pairs)
+        history.addAll(sanitized)
     }
 
     // ------------------------------------------------------------- unload

@@ -55,9 +55,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val clean = restored.filterNot(::isPromptEcho)
             _messages.value = clean
             engine.restoreHistory(
-                clean.filterNot { it.isStats }.map {
-                    if (it.fromUser) "user" to it.text else "assistant" to it.text
-                }
+                clean.filterNot { it.isStats }
+                    // Never feed known sentinel/blank replies back as model
+                    // context — they poison the prompt (Chat27 forensics).
+                    .filterNot {
+                        !it.fromUser && it.text.isBlank() ||
+                            it.text == "(the model returned no text)"
+                    }
+                    .map {
+                        if (it.fromUser) "user" to it.text else "assistant" to it.text
+                    }
             )
             Log.i(TAG, "restored ${clean.size} messages from disk" +
                 if (clean.size < restored.size) " (dropped ${restored.size - clean.size} prompt echoes)" else "")

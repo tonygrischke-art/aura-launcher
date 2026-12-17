@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -293,29 +294,24 @@ fun AuraHomeScreen(
             }
         }
 
-        // Sidebar — the ONLY dock now (user preference over the bottom bar):
-        // phone, messages, browser, camera, Termux, mic, gear, on the right edge.
+        // Sidebar - the ONLY dock now (user preference over the bottom bar).
+        // Chat27: every tile carries a text label, all glyphs are 22dp
+        // centered in a 44dp box like the mic; the duplicate gear tile is
+        // gone (the top app bar gear is the single settings entry).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val tileMod = Modifier
-                    .padding(vertical = 4.dp)
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
                 // phone -> dialer
-                Box(tileMod.clickable { launch(Intent(Intent.ACTION_DIAL)) },
-                    contentAlignment = Alignment.Center) {
+                SidebarTile("Phone", onClick = { launch(Intent(Intent.ACTION_DIAL)) }) {
                     Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.PHONE, AuraColors.Cyan) }
                 }
                 // messages -> SMS
-                Box(tileMod.clickable {
+                SidebarTile("Text", onClick = {
                     launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
-                }, contentAlignment = Alignment.Center) {
+                }) {
                     Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan) }
                 }
                 // browser -> Chrome (or any browser)
-                Box(tileMod.clickable {
+                SidebarTile("Web", onClick = {
                     val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
                         setPackage("com.android.chrome")
                     }
@@ -323,46 +319,25 @@ fun AuraHomeScreen(
                         view.setPackage(null)
                     }
                     launch(view)
-                }, contentAlignment = Alignment.Center) {
+                }) {
                     Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan) }
                 }
                 // camera -> camera app
-                Box(tileMod.clickable {
+                SidebarTile("Camera", onClick = {
                     launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                }, contentAlignment = Alignment.Center) {
+                }) {
                     Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan) }
                 }
                 // terminal -> open Termux
-                Box(tileMod.clickable {
+                SidebarTile("Termux", onClick = {
                     launch(context.packageManager.getLaunchIntentForPackage("com.termux")
                         ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux")))
-                }, contentAlignment = Alignment.Center) {
+                }) {
                     Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
                 }
                 // mic -> voice input
-                Box(tileMod.clickable { onMic() }, contentAlignment = Alignment.Center) {
+                SidebarTile("Voice", onClick = { onMic() }) {
                     CommandIcon(sendMode = false)
-                }
-                // gear -> settings hub
-                Box(tileMod.clickable { onGearClicked() }, contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(22.dp)) {
-                        val c = AuraColors.Cyan
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        drawCircle(c, radius = size.width * 0.20f, center = Offset(cx, cy),
-                            style = Stroke(width = 2.2f))
-                        for (i in 0 until 8) {
-                            val a = Math.toRadians(i * 45.0)
-                            drawLine(
-                                c,
-                                Offset((cx + kotlin.math.cos(a) * size.width * 0.30f).toFloat(),
-                                    (cy + kotlin.math.sin(a) * size.width * 0.30f).toFloat()),
-                                Offset((cx + kotlin.math.cos(a) * size.width * 0.44f).toFloat(),
-                                    (cy + kotlin.math.sin(a) * size.width * 0.44f).toFloat()),
-                                2.2f, StrokeCap.Round
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -469,7 +444,9 @@ fun AuraHomeScreen(
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(if (messages.isEmpty()) 1f else 0.55f)
+                // Chat27: the transcript fills the whole center column once
+                // it starts - no 55% cap, no clipping to a strip.
+                .weight(1f)
         ) {
             RiftCanvas(mood, modifier = Modifier.fillMaxSize())
             if (messages.isNotEmpty()) {
@@ -482,8 +459,8 @@ fun AuraHomeScreen(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .fillMaxHeight(0.52f)
-                        .padding(bottom = 96.dp),
+                        .fillMaxHeight()
+                        .padding(bottom = 4.dp),
                     state = list
                 ) {
                     items(messages) { m ->
@@ -708,6 +685,33 @@ fun AuraHomeScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * One labeled sidebar tile (Chat27): a 44dp glass box with a centered
+ * 22dp glyph (same footprint as the mic) plus a small text label under it.
+ */
+@Composable
+private fun SidebarTile(label: String, onClick: () -> Unit, glyph: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .padding(vertical = 3.dp)
+            .width(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(GlassBg)
+            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+            .clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { glyph() }
+        Text(
+            label,
+            color = AuraColors.Cyan.copy(alpha = 0.85f),
+            fontSize = 9.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 5.dp)
+        )
     }
 }
 
