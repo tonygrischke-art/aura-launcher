@@ -28,12 +28,20 @@ class MainActivity : ComponentActivity() {
      * onNewIntent, NOT onCreate — reading the extra only in onCreate silently
      * drops every later prompt (the "hi"/"share" prompts did nothing).
      */
-    private val startupPrompt = mutableStateOf<String?>(null)
+    /**
+     * Shell-prompt channel. singleTask means a repeat `am start` arrives via
+     * onNewIntent, NOT onCreate — reading the extra only in onCreate silently
+     * drops every later prompt. A QUEUE (not a single value) so rapid prompts
+     * don't overwrite each other before the effect drains them.
+     */
+    private val promptQueue = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private val promptTick = mutableStateOf(0)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        startupPrompt.value = intent.getStringExtra("prompt")
+        intent.getStringExtra("prompt")?.let { promptQueue.add(it) }
+        promptTick.value++
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,7 +53,8 @@ class MainActivity : ComponentActivity() {
 
         // A prompt can be handed to the app from the shell for scripted runs:
         // am start -n com.aetheria.aura/.MainActivity --es prompt "hi"
-        startupPrompt.value = intent?.getStringExtra("prompt")
+        intent?.getStringExtra("prompt")?.let { promptQueue.add(it) }
+        promptTick.value++
 
         setContent {
             AuraTheme {
@@ -108,6 +117,15 @@ class MainActivity : ComponentActivity() {
                     // "who am i" is answered in code from the saved name.
                     if (facts.isWhoAmIQuestion(cmd)) {
                         vm.appendLocal(fromUser = false, text = facts.whoAmI(this@MainActivity))
+                        return
+                    }
+                    // "who are you" — identity from code, never the model.
+                    if (facts.isWhoAreYouQuestion(cmd)) {
+                        vm.appendLocal(
+                            fromUser = false,
+                            text = "I'm Aura, your on-device assistant. " +
+                                "I run entirely on this phone's NPU."
+                        )
                         return
                     }
                     // "my name is X" / "i am X" / "call me X" saves the name.
@@ -192,9 +210,10 @@ class MainActivity : ComponentActivity() {
                 // A prompt handed in by the shell is submitted once the first frame is
                 // up. It goes through the same submit() path as a typed prompt, so the
                 // routing and logging are identical.
-                LaunchedEffect(startupPrompt.value) {
-                    val p = startupPrompt.value?.trim().orEmpty()
-                    if (p.isNotEmpty()) {
+                LaunchedEffect(promptTick.value) {
+                    while (true) {
+                        val p = promptQueue.poll()?.trim().orEmpty()
+                        if (p.isEmpty()) break
                         input = p
                         submit()
                     }

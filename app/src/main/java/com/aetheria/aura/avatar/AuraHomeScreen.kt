@@ -587,13 +587,16 @@ fun AuraHomeScreen(
                 val cy = size.height / 2f
                 val cell = size.width / 4f
                 DockIcon.entries.forEachIndexed { i, icon ->
-                    val cx = cell * (i + 0.5f)
-                    translate(cx, cy) {
-                        scale(s) {
-                            drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
-                        }
-                    }
-                }
+                                val cx = cell * (i + 0.5f)
+                                // scale() with no pivot scales around the region CENTER, not the
+                                // origin — that put every icon off-position (invisible dock).
+                                // Pivot at Zero and center each 24-unit glyph on its cell.
+                                translate(cx - 12f * s, cy - 12f * s) {
+                                    scale(s, pivot = Offset.Zero) {
+                                        drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
+                                    }
+                                }
+                            }
             }
             // single soft underglow bar beneath the dock
             Box(

@@ -183,6 +183,14 @@ object UserFacts {
         return name
     }
 
+    /** "who are you" — identity from code, never the model (which parrots
+     * system-prompt echoes found in history). */
+    fun isWhoAreYouQuestion(text: String): Boolean =
+        Regex(
+            "^(?:who are you|what are you|who r u|who'?s aura)\\??$",
+            RegexOption.IGNORE_CASE
+        ).matches(text.trim())
+
     /** True when the text is asking for the user's own name. */
     fun isWhoAmIQuestion(text: String): Boolean =
         Regex(

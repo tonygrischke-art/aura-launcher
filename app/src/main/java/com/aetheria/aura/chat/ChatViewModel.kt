@@ -41,13 +41,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val restored = store.load()
         if (restored.isNotEmpty()) {
-            _messages.value = restored
+            // Drop system-prompt echoes from history: the model parrots them
+            // verbatim when asked "who are you". Signatures from the old and
+            // new system prompts, never legitimate short answers.
+            fun isPromptEcho(m: ChatMessage): Boolean {
+                if (m.fromUser || m.isStats) return false
+                return m.text.startsWith("You are Aura") ||
+                    m.text.startsWith("Your name is Aura") ||
+                    m.text.contains("prepare calls and texts only through the launcher")
+            }
+            val clean = restored.filterNot(::isPromptEcho)
+            _messages.value = clean
             engine.restoreHistory(
-                restored.filterNot { it.isStats }.map {
+                clean.filterNot { it.isStats }.map {
                     if (it.fromUser) "user" to it.text else "assistant" to it.text
                 }
             )
-            Log.i(TAG, "restored ${restored.size} messages from disk")
+            Log.i(TAG, "restored ${clean.size} messages from disk" +
+                if (clean.size < restored.size) " (dropped ${restored.size - clean.size} prompt echoes)" else "")
         }
     }
 
