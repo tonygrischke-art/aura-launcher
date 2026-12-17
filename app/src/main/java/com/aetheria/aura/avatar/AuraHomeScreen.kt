@@ -3,14 +3,17 @@ package com.aetheria.aura.avatar
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -201,15 +204,68 @@ fun AuraHomeScreen(
     onToggleMinimize: () -> Unit = {},
     /** Back to the recent-chats list. */
     onOpenChats: () -> Unit = {},
+    /** Chat34: the rail's "New Chat" action - a fresh chat on this screen. */
+    onNewChat: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
     var briefExpanded by remember { mutableStateOf(false) }
 
+    // Chat34: the rail is data. Slots persist to filesDir/sidebar.json.
+    var slots by remember { mutableStateOf(SidebarStore.load(context)) }
+    var editingIndex by remember { mutableStateOf<Int?>(null) } // null = closed
+    var slotSearch by remember { mutableStateOf("") }
+
+    fun persistSlots(next: List<SidebarSlot>) {
+        slots = next
+        SidebarStore.save(context, next)
+    }
+
+    /** Implicit intents for the four default (package-less) slots. */
+    val defaultIntents = remember {
+        mapOf(
+            "phone" to Intent(Intent.ACTION_DIAL),
+            "text" to Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
+            "web" to Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
+                setPackage("com.android.chrome")
+            },
+            "camera" to Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        )
+    }
+
     fun launch(intent: Intent) {
         try {
             context.startActivity(intent)
         } catch (_: Exception) {
+        }
+    }
+
+    /** Run a rail slot: actions route in-app; apps launch by package, with
+     *  a toast when a previously assigned app was uninstalled. */
+    fun runSlot(slot: SidebarSlot) {
+        when {
+            slot.kind == SidebarSlot.KIND_ACTION -> when (slot.actionId) {
+                SidebarSlot.ACTION_NEW_CHAT -> onNewChat()
+                SidebarSlot.ACTION_CHATS -> onOpenChats()
+                SidebarSlot.ACTION_VOICE -> onMic()
+                SidebarSlot.ACTION_TERMUX -> launch(
+                    context.packageManager.getLaunchIntentForPackage("com.termux")
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux"))
+                )
+            }
+            slot.packageName != null -> {
+                val intent = context.packageManager.getLaunchIntentForPackage(slot.packageName)
+                if (intent != null) {
+                    launch(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        "\"${slot.label}\" isn't installed anymore. Long-press the tile to pick another app.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            else -> slot.launchIntentFor(defaultIntents)?.let { launch(it) }
         }
     }
 
@@ -660,143 +716,749 @@ fun AuraHomeScreen(
         Column(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 56.dp),
+                // Chat34: start BELOW the chat header row (title + chats +
+                // minimize) so the rail can never overlap those controls, and
+                // never reach the bottom ask bar (<= 6 tiles * ~74dp).
+                .padding(top = 96.dp, bottom = 4.dp)
+                .width(46.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // phone -> dialer
-            SidebarTile("Phone", onClick = { launch(Intent(Intent.ACTION_DIAL)) }) {
-                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.PHONE, AuraColors.Cyan) }
+            slots.forEachIndexed { index, slot ->
+                RailSlot(
+                    slot = slot,
+                    onTap = { runSlot(slot) },
+                    onLongPress = { editingIndex = index }
+                )
             }
-            // messages -> SMS
-            SidebarTile("Text", onClick = {
-                launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
+            // The always-present customize trigger: long-press a slot to
+            // reassign it, or tap this to fill an empty slot.
+            SidebarTile("Edit", onClick = {
+                editingIndex = slots.size
             }) {
-                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan) }
-            }
-            // browser -> Chrome (or any browser)
-            SidebarTile("Web", onClick = {
-                val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
-                    setPackage("com.android.chrome")
-                }
-                if (view.resolveActivity(context.packageManager) == null) {
-                    view.setPackage(null)
-                }
-                launch(view)
-            }) {
-                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan) }
-            }
-            // camera -> camera app
-            SidebarTile("Camera", onClick = {
-                launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-            }) {
-                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan) }
-            }
-            // terminal -> open Termux
-            SidebarTile("Termux", onClick = {
-                launch(context.packageManager.getLaunchIntentForPackage("com.termux")
-                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux")))
-            }) {
-                Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
-            }
-            // mic -> voice input
-            SidebarTile("Voice", onClick = { onMic() }) {
-                CommandIcon(sendMode = false)
+                Text("+", color = AuraColors.Cyan, fontSize = 18.sp)
             }
         }
         }
     }
 
-    // Slide-up app drawer with the real launchable apps
+    // Slide-up app drawer with the real launchable apps (Chat34 rebuild).
     AnimatedVisibility(
         visible = drawerOpen,
         enter = slideInVertically { it },
         exit = slideOutVertically { it }
     ) {
+        // Chat34: recents/pinned/hidden are state so the drawer reflects edits.
+        var pinnedPkgs by remember { mutableStateOf(DrawerStore.pinned(context)) }
+        var hiddenPkgs by remember { mutableStateOf(DrawerStore.hidden(context)) }
+        var recentsPkgs by remember { mutableStateOf(DrawerStore.recents(context)) }
+        var drawerSearch by remember { mutableStateOf("") }
+        var menuApp by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+        var slotChooserFor by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+        var showMissing by remember { mutableStateOf(false) }
+
+        val entries = remember(pinnedPkgs, hiddenPkgs, recentsPkgs, drawerSearch) {
+            val pm = context.packageManager
+            pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { ri ->
+                Triple(
+                    ri.loadLabel(pm).toString(),
+                    ri.activityInfo.packageName,
+                    ri.activityInfo.name
+                )
+            }
+                .distinctBy { it.second }                       // dedupe by package
+                .filter { it.second != context.packageName }    // hide Aura itself
+                .filterNot { it.second in hiddenPkgs }
+                .filter {
+                    drawerSearch.isBlank() ||
+                        it.first.contains(drawerSearch, true) ||
+                        it.second.contains(drawerSearch, true)
+                }
+                .sortedBy { it.first.lowercase() }
+        }
+        val byPackage = remember(entries) { entries.associateBy { it.second } }
+        val missing = remember(entries) {
+            entries.filter { !IconLoader.hasCustomIcon(it.first, it.second) }
+        }
+        val groups = remember(entries) {
+            entries.groupBy { it.first.firstOrNull()?.uppercaseChar() ?: '#' }
+                .toSortedMap()
+        }
+        val listState = rememberLazyListState()
+        // group letter -> first lazy item of that group (the row after its header)
+        val letterIndex = remember(groups) {
+            var item = 0
+            val map = mutableMapOf<Char, Int>()
+            groups.forEach { (letter, _) ->
+                map[letter] = item + 1
+                item += 2
+            }
+            map
+        }
+
+        fun launchApp(pkg: String, cls: String) {
+            try {
+                val i = android.content.Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(pkg, cls)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+                recentsPkgs = DrawerStore.recordRecent(context, pkg)
+            } catch (_: Exception) {
+                try {
+                    context.packageManager.getLaunchIntentForPackage(pkg)
+                        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }
+                    recentsPkgs = DrawerStore.recordRecent(context, pkg)
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(
+                        context, "Can't open that app.", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            drawerOpen = false
+        }
+
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xB3000000))
+                    .background(Color(0xCC000000))
                     .clickable { drawerOpen = false }
             )
-            val entries = remember {
-                val pm = context.packageManager
-                pm.queryIntentActivities(
-                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-                ).map {
-                    it.loadLabel(pm).toString() to it.activityInfo.packageName
-                }.distinctBy { it.second }.sortedBy { it.first.lowercase() }
-            }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .fillMaxHeight(0.72f)
-                    // stops above the dock+handle: ask bar and dock stay usable while open
-                    .padding(bottom = 124.dp)
-                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .background(Color(0xF00A0E16))
-                    .border(1.dp, GlassBorder, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .fillMaxHeight(0.94f)
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Color(0xFF0B0F14))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
+                // drag handle
                 Box(
                     Modifier
                         .align(Alignment.CenterHorizontally)
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 6.dp)
                         .size(width = 44.dp, height = 3.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(Color(0x47FFFFFF))
                         .clickable { drawerOpen = false }
                 )
-                Text(
-                    "Apps",
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(64.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // sticky search
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(entries) { entry ->
-                        val (label, pkg) = entry
-                        Column(
-                            Modifier.clickable {
-                                val i = context.packageManager.getLaunchIntentForPackage(pkg)
-                                if (i != null) {
-                                    launch(i)
-                                    drawerOpen = false
-                                }
-                            },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(17.dp))
-                                    .background(GlassBg)
-                                    .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(17.dp)),
-                                contentAlignment = Alignment.Center
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x14FFFFFF))
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        BasicTextField(
+                            value = drawerSearch,
+                            onValueChange = { drawerSearch = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            cursorBrush = SolidColor(AuraColors.Cyan),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                entries.firstOrNull()?.let { launchApp(it.second, it.third) }
+                            }),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                if (drawerSearch.isEmpty()) Text(
+                                    "Search apps...",
+                                    color = Color.White.copy(alpha = 0.4f),
+                                    fontSize = 14.sp
+                                )
+                                inner()
+                            }
+                        )
+                    }
+                    if (drawerSearch.isNotEmpty()) {
+                        Text(
+                            "✕", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp,
+                            modifier = Modifier.clickable { drawerSearch = "" }.padding(10.dp)
+                        )
+                    }
+                    Text(
+                        "Missing Icons (${missing.size})",
+                        color = if (missing.isEmpty()) Color.White.copy(alpha = 0.35f)
+                        else AuraColors.Amber.copy(alpha = 0.9f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clickable { showMissing = true }
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                    )
+                }
+                if (hiddenPkgs.isNotEmpty()) {
+                    Text(
+                        "Hidden (${hiddenPkgs.size}) — show all",
+                        color = Color.White.copy(alpha = 0.5f),
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .clickable {
+                                hiddenPkgs = DrawerStore.clearHidden(context)
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                }
+                // Recent / Pinned row
+                val quick = remember(pinnedPkgs, recentsPkgs, entries) {
+                    (pinnedPkgs + recentsPkgs).distinct().take(5)
+                }
+                if (quick.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        quick.forEach { pkg ->
+                            val app = byPackage[pkg] ?: return@forEach
+                            Column(
+                                Modifier.width(60.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlassBg)
+                                        .clickable { launchApp(app.second, app.third) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppIcon(app.first, app.second)
+                                }
                                 Text(
-                                    label.firstOrNull()?.uppercase() ?: "?",
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Light
+                                    app.first,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = 9.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.height(7.dp))
+                        }
+                    }
+                }
+                // A-Z index + grouped grid
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().padding(end = 16.dp),
+                        state = listState
+                    ) {
+                        groups.forEach { (letter, apps) ->
+                            item {
+                                Text(
+                                    letter.toString(),
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            }
+                            item {
+                                apps.chunked(4).forEach { row ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { app ->
+                                            Column(
+                                                Modifier.weight(1f),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .size(52.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(GlassBg)
+                                                        .pointerInput(app.second) {
+                                                            detectTapGestures(
+                                                                onTap = { launchApp(app.second, app.third) },
+                                                                onLongPress = { menuApp = app }
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    AppIcon(app.first, app.second)
+                                                }
+                                                Text(
+                                                    app.first,
+                                                    color = Color.White.copy(alpha = 0.72f),
+                                                    fontSize = 12.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // A-Z rail
+                    Column(
+                        Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        groups.keys.forEach { letter ->
                             Text(
-                                label,
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 11.sp,
-                                maxLines = 1
+                                letter.toString(),
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clickable {
+                                        letterIndex[letter]?.let {
+                                            listState.requestScrollToItem(it)
+                                        }
+                                    }
+                                    .padding(vertical = 1.dp, horizontal = 2.dp)
                             )
                         }
                     }
                 }
             }
+        }
+
+        // long-press menu
+        val menu = menuApp
+        if (menu != null) {
+            Box(
+                Modifier.fillMaxSize().background(Color(0x99000000))
+                    .clickable { menuApp = null }
+            ) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(Color(0xFF0B0F14))
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        menu.first,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 16.sp,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                    Text(
+                        menu.second,
+                        color = Color.White.copy(alpha = 0.45f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    listOf(
+                        "Add to Sidebar" to { menuApp = null; slotChooserFor = menu },
+                        if (menu.second in pinnedPkgs) "Unpin from Top" to {
+                            pinnedPkgs = DrawerStore.togglePinned(context, menu.second)
+                            menuApp = null
+                        } else "Pin to Top" to {
+                            pinnedPkgs = DrawerStore.togglePinned(context, menu.second)
+                            menuApp = null
+                        },
+                        "App Info" to {
+                            menuApp = null
+                            launch(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.fromParts("package", menu.second, null)
+                                )
+                            )
+                        },
+                        "Hide App" to {
+                            hiddenPkgs = DrawerStore.toggleHidden(context, menu.second)
+                            menuApp = null
+                        }
+                    ).forEach { (label, action) ->
+                        Text(
+                            label,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { action() }
+                                .padding(vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // "Add to Sidebar": pick which rail slot this app takes
+        val chooser = slotChooserFor
+        if (chooser != null) {
+            Box(
+                Modifier.fillMaxSize().background(Color(0x99000000))
+                    .clickable { slotChooserFor = null }
+            ) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(Color(0xFF0B0F14))
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        "Add \"${chooser.first}\" to a rail slot",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 16.sp,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    slots.forEachIndexed { index, slot ->
+                        Text(
+                            "${index + 1}. ${slot.label}",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val next = slots.mapIndexed { i, _ ->
+                                        if (i == index) SidebarSlot(
+                                            id = chooser.second,
+                                            label = chooser.first.take(12),
+                                            kind = SidebarSlot.KIND_APP,
+                                            packageName = chooser.second,
+                                            className = chooser.third
+                                        ) else slots[i]
+                                    }
+                                    persistSlots(next)
+                                    slotChooserFor = null
+                                }
+                                .padding(vertical = 11.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Missing icons report
+        if (showMissing) {
+            val copyText = if (missing.isEmpty()) "All apps have custom icons."
+            else missing.joinToString("\n") {
+                "${it.first} — ${it.second} -> ${IconLoader.suggestedFileName(it.first)}"
+            }
+            Box(
+                Modifier.fillMaxSize().background(Color(0x99000000))
+                    .clickable { showMissing = false }
+            ) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.7f)
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(Color(0xFF0B0F14))
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        "Missing icons (${missing.size})",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        if (IconLoader.iconDirAccessible())
+                            "Drop the suggested files into Download/aura-icons."
+                        else "Can't read Download/aura-icons — grant All files access.",
+                        color = Color.White.copy(alpha = 0.5f),
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Copy List",
+                        color = AuraColors.Cyan,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clickable {
+                                val cm = context.getSystemService(
+                                    android.content.Context.CLIPBOARD_SERVICE
+                                ) as android.content.ClipboardManager
+                                cm.setPrimaryClip(
+                                    android.content.ClipData.newPlainText(
+                                        "aura_missing_icons", copyText
+                                    )
+                                )
+                                android.widget.Toast.makeText(
+                                    context, "Missing icons copied", android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .padding(vertical = 8.dp)
+                    )
+                    Log.i("AURA_DRAWER", "missing icons (${missing.size}):\n$copyText")
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(missing) { app ->
+                            Column(Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    app.first,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${app.second} -> ${IconLoader.suggestedFileName(app.first)}",
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Chat34: slot picker — long-press a rail slot, or tap the Edit trigger.
+    val editing = editingIndex
+    if (editing != null) {
+        val isAppend = editing >= slots.size
+        val apps = remember {
+            val pm = context.packageManager
+            pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).mapNotNull { ri ->
+                val pkg = ri.activityInfo.packageName
+                if (pkg == context.packageName) null
+                else Triple(ri.loadLabel(pm).toString(), pkg, ri)
+            }
+                .distinctBy { it.second }
+                .sortedBy { it.first.lowercase() }
+        }
+        val filtered = if (slotSearch.isBlank()) apps
+        else apps.filter {
+            it.first.contains(slotSearch, true) || it.second.contains(slotSearch, true)
+        }
+
+        fun assignSlot(slot: SidebarSlot) {
+            val next = when {
+                isAppend && slots.size < SidebarStore.MAX_SLOTS -> slots + slot
+                !isAppend -> slots.mapIndexed { i, s -> if (i == editing) slot else s }
+                else -> slots
+            }
+            persistSlots(next)
+            editingIndex = null
+            slotSearch = ""
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xCC000000))
+                .clickable { editingIndex = null }
+        ) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(Color(0xF00B0F14))
+                    .clickable(enabled = false) {}
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isAppend) "Add rail slot" else "Customize slot",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 17.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isAppend && slots.size > 1) {
+                        Text(
+                            "▲", color = AuraColors.Cyan, fontSize = 16.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    if (editing > 0) {
+                                        val next = slots.toMutableList()
+                                        val tmp = next[editing]
+                                        next[editing] = next[editing - 1]
+                                        next[editing - 1] = tmp
+                                        persistSlots(next)
+                                        editingIndex = editing - 1
+                                    }
+                                }
+                                .padding(8.dp)
+                        )
+                        Text(
+                            "▼", color = AuraColors.Cyan, fontSize = 16.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    if (editing < slots.size - 1) {
+                                        val next = slots.toMutableList()
+                                        val tmp = next[editing]
+                                        next[editing] = next[editing + 1]
+                                        next[editing + 1] = tmp
+                                        persistSlots(next)
+                                        editingIndex = editing + 1
+                                    }
+                                }
+                                .padding(8.dp)
+                        )
+                    }
+                    if (!isAppend) {
+                        Text(
+                            "Clear", color = AuraColors.Amber, fontSize = 13.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    persistSlots(slots.filterIndexed { i, _ -> i != editing })
+                                    editingIndex = null
+                                }
+                                .padding(8.dp)
+                        )
+                    }
+                    Text(
+                        "✕", color = Color.White.copy(alpha = 0.6f), fontSize = 16.sp,
+                        modifier = Modifier
+                            .clickable { editingIndex = null; slotSearch = "" }
+                            .padding(8.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                // search
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x14FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    BasicTextField(
+                        value = slotSearch,
+                        onValueChange = { slotSearch = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        cursorBrush = SolidColor(AuraColors.Cyan),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (slotSearch.isEmpty()) {
+                                Text(
+                                    "Search apps...",
+                                    color = Color.White.copy(alpha = 0.4f),
+                                    fontSize = 14.sp
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                // built-in actions
+                Text(
+                    "Quick actions",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SidebarStore.builtinActions.forEach { action ->
+                        Text(
+                            action.label,
+                            color = AuraColors.Cyan,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(GlassBg)
+                                .clickable { assignSlot(action.copy(label = action.label.take(12))) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // apps
+                Text(
+                    "Apps",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(filtered) { (label, pkg, _) ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    assignSlot(
+                                        SidebarSlot(
+                                            id = pkg,
+                                            label = label.take(12),
+                                            kind = SidebarSlot.KIND_APP,
+                                            packageName = pkg
+                                        )
+                                    )
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                label,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                pkg,
+                                color = Color.White.copy(alpha = 0.4f),
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Reset rail to defaults",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable {
+                            persistSlots(SidebarStore.defaults())
+                            editingIndex = null
+                        }
+                        .padding(vertical = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Chat34: drawer app icon — custom file, system icon, or monogram. */
+@Composable
+private fun AppIcon(label: String, packageName: String) {
+    val context = LocalContext.current
+    val icon = IconLoader.customIcon(label, packageName)
+        ?: IconLoader.systemIcon(context, packageName)
+    if (icon != null) {
+        Image(
+            bitmap = icon,
+            contentDescription = label,
+            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+        )
+    } else {
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassBg)
+                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                label.take(1).uppercase(),
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Light
+            )
         }
     }
 }
@@ -804,11 +1466,17 @@ fun AuraHomeScreen(
 /**
  * One labeled sidebar tile (Chat27): a 44dp glass box with a centered
  * 22dp glyph (same footprint as the mic) plus a small text label under it.
+ * Chat34: accepts a modifier so the rail can add long-press.
  */
 @Composable
-private fun SidebarTile(label: String, onClick: () -> Unit, glyph: @Composable () -> Unit) {
+private fun SidebarTile(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    glyph: @Composable () -> Unit
+) {
     Column(
-        Modifier
+        modifier
             .padding(vertical = 3.dp)
             .width(46.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -824,6 +1492,49 @@ private fun SidebarTile(label: String, onClick: () -> Unit, glyph: @Composable (
             fontSize = 9.sp,
             maxLines = 1,
             modifier = Modifier.padding(bottom = 5.dp)
+        )
+    }
+}
+
+/** Chat34: a rail slot — tap runs it, long-press opens its picker. */
+@Composable
+private fun RailSlot(slot: SidebarSlot, onTap: () -> Unit, onLongPress: () -> Unit) {
+    val gesture = Modifier.pointerInput(slot.id) {
+        detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
+    }
+    SidebarTile(slot.label, onClick = {}, modifier = gesture) {
+        SlotGlyph(slot)
+    }
+}
+
+/** Glyph for a slot: default ids draw the original dock icons; actions and
+ *  custom apps get text glyphs / monograms (no icon assets needed). */
+@Composable
+private fun SlotGlyph(slot: SidebarSlot) {
+    when {
+        slot.id == "phone" -> Canvas(Modifier.size(22.dp)) {
+            drawDockIcon(DockIcon.PHONE, AuraColors.Cyan)
+        }
+        slot.id == "text" -> Canvas(Modifier.size(22.dp)) {
+            drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan)
+        }
+        slot.id == "web" -> Canvas(Modifier.size(22.dp)) {
+            drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan)
+        }
+        slot.id == "camera" -> Canvas(Modifier.size(22.dp)) {
+            drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan)
+        }
+        slot.actionId == SidebarSlot.ACTION_NEW_CHAT ->
+            Text("✎", color = AuraColors.Cyan, fontSize = 15.sp)
+        slot.actionId == SidebarSlot.ACTION_CHATS ->
+            Text("☰", color = AuraColors.Cyan, fontSize = 15.sp)
+        slot.actionId == SidebarSlot.ACTION_VOICE -> CommandIcon(sendMode = false)
+        slot.actionId == SidebarSlot.ACTION_TERMUX ->
+            Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
+        slot.kind == SidebarSlot.KIND_APP -> Text(
+            slot.label.take(1).uppercase(),
+            color = AuraColors.Cyan,
+            fontSize = 16.sp
         )
     }
 }

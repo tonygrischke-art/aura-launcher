@@ -353,7 +353,12 @@ class MainActivity : ComponentActivity() {
                             chatTitle = chatTitle,
                             chatMinimized = chatMinimized,
                             onToggleMinimize = { chatMinimized = !chatMinimized },
-                            onOpenChats = { backToChats() }
+                            onOpenChats = { backToChats() },
+                            onNewChat = {
+                                vm.newConversation()
+                                chatTitle = ""
+                                chatMinimized = false
+                            }
                         )
                     }
                 }
