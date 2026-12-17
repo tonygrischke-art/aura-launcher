@@ -23,6 +23,19 @@ import com.aetheria.aura.geniex.GenieXInferenceEngine
 
 class MainActivity : ComponentActivity() {
 
+    /**
+     * Shell-prompt channel. singleTask means a repeat `am start` arrives via
+     * onNewIntent, NOT onCreate — reading the extra only in onCreate silently
+     * drops every later prompt (the "hi"/"share" prompts did nothing).
+     */
+    private val startupPrompt = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        startupPrompt.value = intent.getStringExtra("prompt")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AuraPrefs.init(this)
@@ -32,7 +45,7 @@ class MainActivity : ComponentActivity() {
 
         // A prompt can be handed to the app from the shell for scripted runs:
         // am start -n com.aetheria.aura/.MainActivity --es prompt "hi"
-        val startupPrompt = intent?.getStringExtra("prompt")
+        startupPrompt.value = intent?.getStringExtra("prompt")
 
         setContent {
             AuraTheme {
@@ -142,8 +155,8 @@ class MainActivity : ComponentActivity() {
                 // A prompt handed in by the shell is submitted once the first frame is
                 // up. It goes through the same submit() path as a typed prompt, so the
                 // routing and logging are identical.
-                LaunchedEffect(startupPrompt) {
-                    val p = startupPrompt?.trim().orEmpty()
+                LaunchedEffect(startupPrompt.value) {
+                    val p = startupPrompt.value?.trim().orEmpty()
                     if (p.isNotEmpty()) {
                         input = p
                         submit()
