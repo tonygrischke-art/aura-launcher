@@ -273,8 +273,8 @@ fun AuraHomeScreen(
             }
         }
 
-        // Sidebar (from the "i like this one" mockup): right-edge vertical panel —
-        // hand (accessibility), scroll, camera, terminal (Termux), mic, gear.
+        // Sidebar — the ONLY dock now (user preference over the bottom bar):
+        // phone, messages, browser, camera, Termux, mic, gear, on the right edge.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val tileMod = Modifier
@@ -283,43 +283,34 @@ fun AuraHomeScreen(
                     .clip(RoundedCornerShape(14.dp))
                     .background(GlassBg)
                     .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-                // hand -> accessibility settings
-                Box(tileMod.clickable {
-                    launch(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }, contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(22.dp)) {
-                        val c = AuraColors.Cyan
-                        val w = size.width
-                        drawCircle(c, radius = w * 0.18f, center = Offset(w * 0.35f, size.height * 0.30f))
-                        drawLine(c, Offset(w * 0.35f, size.height * 0.48f),
-                            Offset(w * 0.35f, size.height * 0.90f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.35f, size.height * 0.62f),
-                            Offset(w * 0.78f, size.height * 0.80f), 2.4f, StrokeCap.Round)
-                    }
+                // phone -> dialer
+                Box(tileMod.clickable { launch(Intent(Intent.ACTION_DIAL)) },
+                    contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.PHONE, AuraColors.Cyan) }
                 }
-                // scroll -> swipe down on the current screen (accessibility)
+                // messages -> SMS
                 Box(tileMod.clickable {
-                    com.aetheria.aura.accessibility.AuraAccessibilityService.instance?.swipe("down")
+                    launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
                 }, contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(22.dp)) {
-                        val c = AuraColors.Cyan
-                        val w = size.width
-                        val h = size.height
-                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.30f, h * 0.55f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.12f, h * 0.35f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.48f, h * 0.35f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.70f, h * 0.45f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.52f, h * 0.65f), 2.4f, StrokeCap.Round)
-                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.88f, h * 0.65f), 2.4f, StrokeCap.Round)
+                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan) }
+                }
+                // browser -> Chrome (or any browser)
+                Box(tileMod.clickable {
+                    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
+                        setPackage("com.android.chrome")
                     }
+                    if (view.resolveActivity(context.packageManager) == null) {
+                        view.setPackage(null)
+                    }
+                    launch(view)
+                }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan) }
                 }
                 // camera -> camera app
                 Box(tileMod.clickable {
                     launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
                 }, contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(22.dp)) {
-                        drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan)
-                    }
+                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan) }
                 }
                 // terminal -> open Termux
                 Box(tileMod.clickable {
@@ -578,77 +569,8 @@ fun AuraHomeScreen(
             }
         }
 
-        // 84dp glass dock: phone / messages / internet / camera.
-        // ONE canvas draws all four icons (child-Canvases in this Tree render
-        // intermittently; the single-canvas overlay is the proven-working path).
-        Spacer(Modifier.height(16.dp))
-        Box(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(28.dp)),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val slot = Modifier.weight(1f).fillMaxHeight()
-                Box(slot.clickable { launch(Intent(Intent.ACTION_DIAL)) })
-                Box(
-                    slot.clickable {
-                        launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
-                    }
-                )
-                Box(slot.clickable {
-                    // Target the default browser explicitly so there is no chooser
-                    // and no silent failure; fall back to any browser if it is gone.
-                    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
-                        setPackage("com.android.chrome")
-                    }
-                    if (view.resolveActivity(context.packageManager) == null) {
-                        view.setPackage(null)
-                    }
-                    launch(view)
-                })
-                Box(
-                    slot.clickable {
-                        launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                    }
-                )
-            }
-            // The single icon canvas, overlaid and pointer-transparent
-            Canvas(Modifier.matchParentSize()) {
-                val iconPx = 27.dp.toPx()
-                val s = iconPx / 24f
-                val cy = size.height / 2f
-                val cell = size.width / 4f
-                DockIcon.entries.forEachIndexed { i, icon ->
-                                val cx = cell * (i + 0.5f)
-                                // scale() with no pivot scales around the region CENTER, not the
-                                // origin — that put every icon off-position (invisible dock).
-                                // Pivot at Zero and center each 24-unit glyph on its cell.
-                                translate(cx - 12f * s, cy - 12f * s) {
-                                    scale(s, pivot = Offset.Zero) {
-                                        drawDockIcon(icon, Color(0xFFE2E8F0).copy(alpha = 0.92f))
-                                    }
-                                }
-                            }
-            }
-            // single soft underglow bar beneath the dock
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset(y = 6.dp)
-                    .size(width = 200.dp, height = 10.dp)
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(AuraColors.Cyan.copy(alpha = 0.4f))
-                )
-            }
-        }
+        // (The bottom dock was removed by user choice — the right-edge sidebar
+        // is the only dock now: more screen real estate, cleaner.)
 
         // Swipe-up handle: DRAG to open the drawer (a stray tap can't open it
         // over the ask bar anymore — that was the 'clicking the bar opens apps' bug)
