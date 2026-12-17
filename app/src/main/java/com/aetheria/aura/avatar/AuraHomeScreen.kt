@@ -199,14 +199,20 @@ fun AuraHomeScreen(
         }
     }
 
-    Column(
+    // The sidebar is an OVERLAY on the right edge, not flow content: as a
+    // flow row it consumed ~1750px of column height and clipped the
+    // transcript to a bottom strip (the Chat27 "chat is a small strip" bug).
+    Box(
         modifier
             .fillMaxSize()
             .background(Color.Black)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 20.dp)
+    ) {
+    Column(
+        Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Top bar: build tag + settings gear
@@ -291,54 +297,6 @@ fun AuraHomeScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text("⚙", color = AuraColors.Cyan, fontSize = 22.sp)
-            }
-        }
-
-        // Sidebar - the ONLY dock now (user preference over the bottom bar).
-        // Chat27: every tile carries a text label, all glyphs are 22dp
-        // centered in a 44dp box like the mic; the duplicate gear tile is
-        // gone (the top app bar gear is the single settings entry).
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // phone -> dialer
-                SidebarTile("Phone", onClick = { launch(Intent(Intent.ACTION_DIAL)) }) {
-                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.PHONE, AuraColors.Cyan) }
-                }
-                // messages -> SMS
-                SidebarTile("Text", onClick = {
-                    launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
-                }) {
-                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan) }
-                }
-                // browser -> Chrome (or any browser)
-                SidebarTile("Web", onClick = {
-                    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
-                        setPackage("com.android.chrome")
-                    }
-                    if (view.resolveActivity(context.packageManager) == null) {
-                        view.setPackage(null)
-                    }
-                    launch(view)
-                }) {
-                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan) }
-                }
-                // camera -> camera app
-                SidebarTile("Camera", onClick = {
-                    launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                }) {
-                    Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan) }
-                }
-                // terminal -> open Termux
-                SidebarTile("Termux", onClick = {
-                    launch(context.packageManager.getLaunchIntentForPackage("com.termux")
-                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux")))
-                }) {
-                    Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
-                }
-                // mic -> voice input
-                SidebarTile("Voice", onClick = { onMic() }) {
-                    CommandIcon(sendMode = false)
-                }
             }
         }
 
@@ -460,7 +418,8 @@ fun AuraHomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .fillMaxHeight()
-                        .padding(bottom = 4.dp),
+                        // clear the right-edge dock overlay
+                        .padding(bottom = 4.dp, end = 56.dp),
                     state = list
                 ) {
                     items(messages) { m ->
@@ -591,6 +550,60 @@ fun AuraHomeScreen(
             )
         }
         Spacer(Modifier.height(6.dp))
+    }
+
+        // Sidebar - the ONLY dock now (user preference over the bottom bar).
+        // Chat27: every tile carries a text label, all glyphs are 22dp
+        // centered in a 44dp box like the mic; the duplicate gear tile is
+        // gone (the top app bar gear is the single settings entry).
+        // OVERLAY (TopEnd): floats over the right edge below the top bar
+        // so it no longer consumes column height.
+        Column(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 56.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // phone -> dialer
+            SidebarTile("Phone", onClick = { launch(Intent(Intent.ACTION_DIAL)) }) {
+                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.PHONE, AuraColors.Cyan) }
+            }
+            // messages -> SMS
+            SidebarTile("Text", onClick = {
+                launch(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
+            }) {
+                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan) }
+            }
+            // browser -> Chrome (or any browser)
+            SidebarTile("Web", onClick = {
+                val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).apply {
+                    setPackage("com.android.chrome")
+                }
+                if (view.resolveActivity(context.packageManager) == null) {
+                    view.setPackage(null)
+                }
+                launch(view)
+            }) {
+                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan) }
+            }
+            // camera -> camera app
+            SidebarTile("Camera", onClick = {
+                launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+            }) {
+                Canvas(Modifier.size(22.dp)) { drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan) }
+            }
+            // terminal -> open Termux
+            SidebarTile("Termux", onClick = {
+                launch(context.packageManager.getLaunchIntentForPackage("com.termux")
+                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux")))
+            }) {
+                Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
+            }
+            // mic -> voice input
+            SidebarTile("Voice", onClick = { onMic() }) {
+                CommandIcon(sendMode = false)
+            }
+        }
     }
 
     // Slide-up app drawer with the real launchable apps
