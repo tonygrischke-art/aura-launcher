@@ -13,13 +13,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Chat state holder for the Aura home screen (Chat19).
+ * Chat state holder for the Aura home screen.
  *
- * Owns the transcript, talks to the ONE GenieX engine, and persists every
- * message to app-private storage after each change so the conversation
- * survives app switches and process death. On startup the transcript is
- * restored from disk and pushed back into the engine as context, so the model
- * still knows what was said after a relaunch.
+ * Multi-conversation (Chat33): transcripts live in one JSON file per
+ * conversation under files/chats/, and the shell opens on the recent-chats
+ * list. Each turn is persisted to the ACTIVE conversation; switching
+ * conversations reloads both the UI transcript and the engine's context.
  *
  * The ViewModel never executes device commands: routing stays in CommandRouter
  * and execution in MainActivity (both code, never model output).
@@ -29,6 +28,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = GenieXInferenceEngine.getInstance(application)
     private val store = ChatHistoryStore(application)
     private var currentJob: Job? = null
+
+    /** The conversation on screen right now; null while the list is open. */
+    private var conversationId: String? = null
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
@@ -40,35 +42,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var lastChatText: String? = null
         private set
 
-    init {
-        val restored = store.load()
-        if (restored.isNotEmpty()) {
-            // Drop system-prompt echoes from history: the model parrots them
-            // verbatim when asked "who are you". Signatures from the old and
-            // new system prompts, never legitimate short answers.
-            fun isPromptEcho(m: ChatMessage): Boolean {
-                if (m.fromUser || m.isStats) return false
-                return m.text.startsWith("You are Aura") ||
-                    m.text.startsWith("Your name is Aura") ||
-                    m.text.contains("prepare calls and texts only through the launcher")
-            }
-            val clean = restored.filterNot(::isPromptEcho)
-            _messages.value = clean
-            engine.restoreHistory(
-                clean.filterNot { it.isStats }
-                    // Never feed known sentinel/blank replies back as model
-                    // context — they poison the prompt (Chat27 forensics).
-                    .filterNot {
-                        !it.fromUser && it.text.isBlank() ||
-                            it.text == "(the model returned no text)"
-                    }
-                    .map {
-                        if (it.fromUser) "user" to it.text else "assistant" to it.text
-                    }
-            )
-            Log.i(TAG, "restored ${clean.size} messages from disk" +
-                if (clean.size < restored.size) " (dropped ${restored.size - clean.size} prompt echoes)" else "")
+    /** Recent conversations, newest first — feeds the chat-list screen. */
+    fun conversations() = store.loadIndex()
+
+    fun currentConversationId(): String? = conversationId
+
+    /**
+     * Open an existing conversation: UI transcript + engine context both
+     * come from this conversation only.
+     */
+    fun openConversation(id: String) {
+        val restored = store.load(id)
+        conversationId = id
+        _messages.value = restored
+        feedEngine(restored)
+        Log.i(TAG, "opened conversation $id (${restored.size} messages)")
+    }
+
+    /** Start a fresh, empty conversation (a new id, nothing restored). */
+    fun newConversation() {
+        conversationId = store.newId()
+        _messages.value = emptyList()
+        engine.resetHistory()
+        Log.i(TAG, "new conversation $conversationId")
+    }
+
+    /**
+     * Feed [messages] into the engine as context, with the sanitizing from
+     * the Chat27/30 forensics: never send blank assistant turns, known
+     * sentinel replies, prompt echoes, or runs of identical replies.
+     */
+    private fun feedEngine(messages: List<ChatMessage>) {
+        engine.resetHistory()
+        fun isPromptEcho(m: ChatMessage): Boolean {
+            if (m.fromUser || m.isStats) return false
+            return m.text.startsWith("You are Aura") ||
+                m.text.startsWith("Your name is Aura") ||
+                m.text.contains("prepare calls and texts only through the launcher")
         }
+        val pairs = messages
+            .filterNot { it.isStats }
+            .filterNot { it.fromUser && it.text.isBlank() }
+            .filterNot {
+                !it.fromUser && (it.text.isBlank() || it.text == "(the model returned no text)")
+            }
+            .filterNot(::isPromptEcho)
+            .map { if (it.fromUser) "user" to it.text else "assistant" to it.text }
+        engine.restoreHistory(pairs)
     }
 
     /** One conversational turn: user text -> shared engine -> reply + stats. */
@@ -110,7 +130,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 append(ChatMessage(fromUser = false, text = reply.statsLine, isStats = true))
             }
             _busy.value = false
-            store.save(_messages.value)
+            persist()
         }
         currentJob = job
     }
@@ -125,17 +145,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Add a message produced outside the model (local command results, errors). */
     fun appendLocal(fromUser: Boolean, text: String) {
         append(ChatMessage(fromUser = fromUser, text = text))
-        store.save(_messages.value)
+        persist()
     }
 
+    /** Forget everything on screen and in the engine, keep the same chat. */
     fun clearHistory() {
         _messages.value = emptyList()
         engine.resetHistory()
-        store.save(emptyList())
+        persist()
+    }
+
+    fun deleteConversation(id: String) {
+        store.delete(id)
+        if (id == conversationId) {
+            conversationId = null
+            _messages.value = emptyList()
+            engine.resetHistory()
+        }
     }
 
     private fun append(m: ChatMessage) {
         _messages.update { it + m }
+    }
+
+    private fun persist() {
+        conversationId?.let { store.save(it, _messages.value) }
     }
 
     companion object {

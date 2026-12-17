@@ -14,12 +14,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aetheria.aura.avatar.AuraHomeScreen
+import com.aetheria.aura.avatar.ChatsScreen
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.SettingsHubScreen
+import com.aetheria.aura.chat.ChatHistoryStore
 import com.aetheria.aura.chat.ChatViewModel
 import com.aetheria.aura.geniex.GenieXInferenceEngine
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -64,11 +68,61 @@ class MainActivity : ComponentActivity() {
                 var showSettings by remember { mutableStateOf(false) }
                 var recognizing by remember { mutableStateOf(false) }
 
+                // Chat33: the shell OPENS on the recent-chats list. Entering a
+                // chat is a choice; nothing opens a transcript over your
+                // shoulder by default.
+                var showChats by remember { mutableStateOf(true) }
+                var chatMinimized by remember { mutableStateOf(false) }
+                var chatTitle by remember { mutableStateOf("") }
+
+                // Keyboard visibility from the window layout (IME height),
+                // used to hide the dock so it can't cover the input field.
+                var keyboardOpen by remember { mutableStateOf(false) }
+                var chats by remember { mutableStateOf<List<ChatHistoryStore.Conversation>>(emptyList()) }
+
                 val vm: ChatViewModel = viewModel()
                 val messages by vm.messages.collectAsStateWithLifecycle()
                 val busy by vm.busy.collectAsStateWithLifecycle()
+
+                fun openChat(id: String) {
+                    vm.openConversation(id)
+                    chatTitle = vm.conversations().firstOrNull { it.id == id }?.title ?: ""
+                    chatMinimized = false
+                    showChats = false
+                }
+
+                fun startNewChat() {
+                    vm.newConversation()
+                    chatTitle = ""
+                    chatMinimized = false
+                    showChats = false
+                }
+
+                fun backToChats() {
+                    chats = vm.conversations()
+                    showChats = true
+                }
                 val screenContext by com.aetheria.aura.ui.ScreenContextState.current
                     .collectAsStateWithLifecycle()
+
+                // Chat32: location for the weather answer. Declared before
+                // submit() (which consumes it). On grant, the pending question
+                // is re-routed through the same code path.
+                val locationPermission = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { granted ->
+                    if (granted.any { it.value }) {
+                        pendingWeatherCmd?.let {
+                            tryAnswerLive(this@MainActivity, vm, it) {}
+                        }
+                    } else {
+                        vm.appendLocal(
+                            fromUser = false,
+                            text = "I need location permission to check the weather."
+                        )
+                    }
+                    pendingWeatherCmd = null
+                }
 
                 // "what's here?" — reads the visible screen text in code (no model),
                 // via the accessibility dump. Honest failure when the service is off.
@@ -160,6 +214,17 @@ class MainActivity : ComponentActivity() {
                         return
                     }
 
+                    // Chat32: live data is answered in code BEFORE the model —
+                    // Aura must never invent a number it cannot fetch.
+                    if (tryAnswerLive(this@MainActivity, vm, cmd) {
+                            locationPermission.launch(
+                                arrayOf(
+                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }) return
+
                     // A pending "text Alice" is waiting for the message body: the body is
                     // the message text, not a command, so it is handled locally.
                     if (Commands.hasPendingText()) {
@@ -203,7 +268,21 @@ class MainActivity : ComponentActivity() {
                 ) { granted ->
                     if (granted) voice.start() else status = "Microphone permission denied"
                 }
-                DisposableEffect(Unit) { onDispose { voice.destroy() } }
+                DisposableEffect(Unit) {
+                    val root = window.decorView
+                    val r = android.graphics.Rect()
+                    val listener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                        root.getWindowVisibleDisplayFrame(r)
+                        val screenHeight = root.height
+                        val keypadHeight = screenHeight - r.bottom
+                        keyboardOpen = keypadHeight > screenHeight * 0.15
+                    }
+                    root.viewTreeObserver.addOnGlobalLayoutListener(listener)
+                    onDispose {
+                        root.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+                        voice.destroy()
+                    }
+                }
                 val onMicTap: () -> Unit = {
                     if (voice.listening) {
                         voice.stop()
@@ -222,6 +301,12 @@ class MainActivity : ComponentActivity() {
                     while (true) {
                         val p = promptQueue.poll()?.trim().orEmpty()
                         if (p.isEmpty()) break
+                        // A shell prompt must land in a conversation: enter the
+                        // most recent one, or start a fresh one when none exist.
+                        if (showChats) {
+                            val recent = vm.conversations().firstOrNull()
+                            if (recent != null) openChat(recent.id) else startNewChat()
+                        }
                         input = p
                         submit()
                     }
@@ -231,7 +316,20 @@ class MainActivity : ComponentActivity() {
                     if (showSettings) {
                         BackHandler { showSettings = false }
                         SettingsHubScreen(onBack = { showSettings = false })
+                    } else if (showChats) {
+                        // Chat33: the recent-chats list is the entry point.
+                        if (chats.isEmpty()) chats = vm.conversations()
+                        ChatsScreen(
+                            conversations = chats,
+                            onOpen = { openChat(it) },
+                            onNew = { startNewChat() },
+                            onDelete = {
+                                vm.deleteConversation(it)
+                                chats = vm.conversations()
+                            }
+                        )
                     } else {
+                        BackHandler { backToChats() }
                         val mood = when {
                             recognizing -> AuraMood.LISTENING
                             busy -> AuraMood.THINKING
@@ -250,13 +348,65 @@ class MainActivity : ComponentActivity() {
                             screenContext = screenContext,
                             onScreenContextClick = onScreenContextClick,
                             onStop = { vm.stop() },
-                            onGearClicked = { showSettings = true }
+                            onGearClicked = { showSettings = true },
+                            keyboardOpen = keyboardOpen,
+                            chatTitle = chatTitle,
+                            chatMinimized = chatMinimized,
+                            onToggleMinimize = { chatMinimized = !chatMinimized },
+                            onOpenChats = { backToChats() }
                         )
                     }
                 }
             }
         }
     }
+}
+
+/** Chat32: the pending weather question while the location permission is asked. */
+private var pendingWeatherCmd: String? = null
+
+/**
+ * Chat32: answer a live-fact question in code, before the model.
+ * Returns true when [cmd] was handled here, so the model never sees it.
+ * Weather needs location: when the permission is missing, [onNeedPermission]
+ * is invoked and the question is remembered for the grant callback.
+ */
+private fun tryAnswerLive(
+    activity: MainActivity,
+    vm: ChatViewModel,
+    cmd: String,
+    onNeedPermission: () -> Unit
+): Boolean {
+    val w = com.aetheria.aura.weather.WeatherService
+    if (w.isUnsupportedLiveFactQuestion(cmd)) {
+        vm.appendLocal(fromUser = false, text = "I can't check that yet.")
+        return true
+    }
+    if (w.isTimeQuestion(cmd)) { vm.appendLocal(false, w.timeAnswer()); return true }
+    if (w.isDateQuestion(cmd)) { vm.appendLocal(false, w.dateAnswer()); return true }
+    if (w.isBatteryQuestion(cmd)) {
+        vm.appendLocal(false, w.batteryAnswer(activity)); return true
+    }
+    if (w.isWeatherQuestion(cmd)) {
+        val granted =
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                activity, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    activity, android.Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            pendingWeatherCmd = cmd
+            onNeedPermission()
+            return true
+        }
+        vm.appendLocal(fromUser = true, text = cmd)
+        activity.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            vm.appendLocal(fromUser = false, text = w.weatherReply(activity))
+        }
+        return true
+    }
+    return false
 }
 
 @Composable

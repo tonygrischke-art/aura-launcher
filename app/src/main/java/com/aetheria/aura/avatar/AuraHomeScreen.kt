@@ -64,11 +64,16 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
+import com.aetheria.aura.chat.ChatHistoryStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** One line in the chat transcript. */
 data class ChatMessage(
@@ -187,6 +192,15 @@ fun AuraHomeScreen(
     screenContext: com.aetheria.aura.ui.ScreenContext? = null,
     onScreenContextClick: () -> Unit = {},
     onStop: () -> Unit = {},
+    /** True while the soft keyboard is open (hides the dock). */
+    keyboardOpen: Boolean = false,
+    /** Conversation title for the chat header ("" = a fresh chat). */
+    chatTitle: String = "",
+    /** Chat33: minimized = the transcript is hidden behind a one-line strip. */
+    chatMinimized: Boolean = false,
+    onToggleMinimize: () -> Unit = {},
+    /** Back to the recent-chats list. */
+    onOpenChats: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
@@ -300,6 +314,48 @@ fun AuraHomeScreen(
             }
         }
 
+        // Chat33 header: conversation title, back to chats, minimize toggle.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                chatTitle.ifBlank { "New chat" },
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .clickable { onOpenChats() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("chats", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 11.sp)
+            }
+            Spacer(Modifier.size(6.dp))
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .clickable { onToggleMinimize() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (chatMinimized) "▴" else "▾",
+                    color = AuraColors.Cyan.copy(alpha = 0.8f),
+                    fontSize = 15.sp
+                )
+            }
+        }
+
         // Chat20 B: context chip — the app you're actually in, from real
         // accessibility window events. Tap reads its visible text into chat.
         if (screenContext != null) {
@@ -408,6 +464,40 @@ fun AuraHomeScreen(
         ) {
             RiftCanvas(mood, modifier = Modifier.fillMaxSize())
             if (messages.isNotEmpty()) {
+                if (chatMinimized) {
+                    // Minimized (Chat33): the transcript hides behind one line
+                    // of the latest exchange — nothing for onlookers to read.
+                    // Tap the strip to expand back.
+                    val last = messages.lastOrNull { !it.isStats && it.text.isNotBlank() }
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp, end = 56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xF014181F))
+                            .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                            .clickable { onToggleMinimize() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (chatMinimized) "▴" else "▾",
+                            color = AuraColors.Cyan,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            (if (last?.fromUser == true) "You: " else "Aura: ") +
+                                (last?.text ?: ""),
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
                 val list = rememberLazyListState()
                 // Follow the stream: re-scroll on EVERY message-list change
                 // (new bubble AND token appends), not just on a new message —
@@ -418,8 +508,10 @@ fun AuraHomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .fillMaxHeight()
-                        // clear the right-edge dock overlay
-                        .padding(bottom = 4.dp, end = 56.dp),
+                        // clear the right-edge dock overlay; the black backdrop
+                        // keeps the waveform line from cutting through the chat
+                        .padding(bottom = 4.dp, end = 56.dp)
+                        .background(Color.Black),
                     state = list
                 ) {
                     items(messages) { m ->
@@ -455,6 +547,7 @@ fun AuraHomeScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -552,12 +645,18 @@ fun AuraHomeScreen(
         Spacer(Modifier.height(6.dp))
     }
 
+        // Keyboard open (Chat33/UX): hide the dock so it can never overlap
+        // the mic button or the input field. [keyboardOpen] comes from the
+        // activity's window layout check (a real IME height, not insets
+        // machinery that this Compose version does not resolve cleanly).
+
         // Sidebar - the ONLY dock now (user preference over the bottom bar).
         // Chat27: every tile carries a text label, all glyphs are 22dp
         // centered in a 44dp box like the mic; the duplicate gear tile is
         // gone (the top app bar gear is the single settings entry).
         // OVERLAY (TopEnd): floats over the right edge below the top bar
         // so it no longer consumes column height.
+        if (!keyboardOpen) {
         Column(
             Modifier
                 .align(Alignment.TopEnd)
@@ -603,6 +702,7 @@ fun AuraHomeScreen(
             SidebarTile("Voice", onClick = { onMic() }) {
                 CommandIcon(sendMode = false)
             }
+        }
         }
     }
 
@@ -725,6 +825,110 @@ private fun SidebarTile(label: String, onClick: () -> Unit, glyph: @Composable (
             maxLines = 1,
             modifier = Modifier.padding(bottom = 5.dp)
         )
+    }
+}
+
+/**
+ * Chat33: the recent-chats list — the shell's entry point. The home screen
+ * opens here, so the app never re-opens mid-conversation over your shoulder.
+ */
+@Composable
+fun ChatsScreen(
+    conversations: List<ChatHistoryStore.Conversation>,
+    onOpen: (String) -> Unit,
+    onNew: () -> Unit,
+    onDelete: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp)
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Text(
+                "Chats",
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 22.sp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+            // + New chat
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlassBg)
+                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                    .clickable { onNew() }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("+", color = AuraColors.Cyan, fontSize = 18.sp)
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    "New chat",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 15.sp
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            if (conversations.isEmpty()) {
+                Text(
+                    "No recent chats yet.",
+                    color = Color.White.copy(alpha = 0.45f),
+                    fontSize = 13.sp
+                )
+            }
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(conversations) { c ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GlassBg)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                            .clickable { onOpen(c.id) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                c.title.ifBlank { "New chat" },
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                SimpleDateFormat("MMM d, h:mm a", Locale.US)
+                                    .format(Date(c.updatedAt)),
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 11.sp
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .clickable { onDelete(c.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "✕",
+                                color = Color.White.copy(alpha = 0.5f),
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
