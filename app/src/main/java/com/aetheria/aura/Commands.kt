@@ -51,6 +51,18 @@ object Commands {
     private fun find(p: String, c: String) = Regex(p, RegexOption.IGNORE_CASE).find(c)?.groupValues
 
     private fun handle(a: Activity, c: String): String? {
+        // Confirm gate for a fuzzy contact match: only yes proceeds, and it
+        // runs the ORIGINAL action (the body the user already typed, if any).
+        pendingConfirm?.let { pc ->
+            pendingConfirm = null
+            return when {
+                Regex("^(yes|y|yeah|yep|sure|ok)$", RegexOption.IGNORE_CASE).matches(c) ->
+                    pc.action()
+                Regex("^(no|n|nah|nope|cancel)$", RegexOption.IGNORE_CASE).matches(c) ->
+                    "OK, nothing sent."
+                else -> "Did you mean ${pc.name}? Say yes or no."
+            }
+        }
         pendingText?.let { who ->
             pendingText = null
             return if (c.equals("cancel", true)) "Cancelled" else sms(a, who, c)
@@ -275,20 +287,94 @@ object Commands {
 
     private fun withNumber(a: Activity, who: String, use: (String, String) -> String): String {
         if (who.count { it.isDigit() } >= 7) return use(who, who)
+        // Chat23: alias resolution ("alicia" -> the girlfriend's real name)
+        // + raw transcript logging for the contact-matching evidence.
+        val canonical = com.aetheria.aura.chat.UserFacts.canonicalName(a, who)
+        android.util.Log.i("AURA_CONTACT", "raw='$who' canonical='$canonical'")
         if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
             return "Allow contacts, then ask me again. Nothing was sent."
         }
         val rows = mutableListOf<Triple<String, String, Int>>()
         a.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
-            Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%$who%"), null)?.use {
+            Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%$canonical%"), null)?.use {
             while (it.moveToNext()) rows.add(Triple(it.getString(0), it.getString(1), it.getInt(2)))
         }
-        val exact = rows.filter { it.first.equals(who, true) }.ifEmpty { rows }
-        if (exact.isEmpty()) return "No contact called $who. Nothing was sent."
+        val exact = rows.filter { it.first.equals(canonical, true) }.ifEmpty { rows }
+        if (exact.isEmpty()) {
+            // Fuzzy: try the whole contacts list with a similarity score.
+            val near = fuzzyFind(a, canonical)
+            if (near != null) {
+                pendingConfirm = PendingConfirm(near.first, near.second) {
+                    use(near.first, near.second)
+                }
+                return "Did you mean ${near.first}? (yes / no)"
+            }
+            return "No contact called $canonical. Nothing was sent."
+        }
         val names = exact.map { it.first }.distinct()
         if (names.size > 1) return "Which one: ${names.joinToString()}? Say the full name. Nothing was sent."
         val pick = exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
         return use(pick.first, pick.second)
+    }
+
+    /** Pending "Did you mean X?" — no message goes out until the user confirms. */
+    private class PendingConfirm(
+        val name: String,
+        val number: String,
+        val action: () -> String
+    )
+    private var pendingConfirm: PendingConfirm? = null
+
+    /** True when a fuzzy contact match is waiting for a yes/no. */
+    fun hasPendingConfirm(): Boolean = pendingConfirm != null
+
+    /**
+     * Fuzzy contact lookup over the WHOLE contacts list (not just the LIKE
+     * substring the raw query used). Normalized Levenshtein <= 2 wins; the
+     * closest single candidate is returned, never auto-sent.
+     */
+    private fun fuzzyFind(a: Activity, who: String): Triple<String, String, Int>? {
+        val target = who.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (target.isBlank()) return null
+        var best: Triple<String, String, Int>? = null
+        var bestScore = Int.MAX_VALUE
+        a.contentResolver.query(
+            Phone.CONTENT_URI,
+            arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
+            null, null, null
+        )?.use {
+            while (it.moveToNext()) {
+                val name = it.getString(0)
+                val norm = name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                val score = levenshtein(target, norm)
+                if (score < bestScore) {
+                    bestScore = score
+                    best = Triple(name, it.getString(1), it.getInt(2))
+                }
+            }
+        }
+        return if (bestScore <= 2) best else null
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val tmp = dp[j]
+                dp[j] = minOf(
+                    dp[j] + 1,
+                    dp[j - 1] + 1,
+                    prev + if (a[i - 1] == b[j - 1]) 0 else 1
+                )
+                prev = tmp
+            }
+        }
+        return dp[b.length]
     }
 }

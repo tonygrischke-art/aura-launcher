@@ -34,6 +34,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
 
+    /** Last chat text submitted — used by the "retry" command on an error. */
+    var lastChatText: String? = null
+        private set
+
     init {
         val restored = store.load()
         if (restored.isNotEmpty()) {
@@ -50,6 +54,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** One conversational turn: user text -> shared engine -> reply + stats. */
     fun submitChat(text: String) {
         if (text.isBlank() || _busy.value) return
+        lastChatText = text
         append(ChatMessage(fromUser = true, text = text))
         _busy.value = true
         val bubbleIndex = _messages.value.size
@@ -72,7 +77,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _messages.update { list ->
                 list.mapIndexed { i, m ->
                     if (i == bubbleIndex) {
-                        m.copy(text = reply.text.ifBlank { "(the model returned no text)" })
+                        // Plain-word error + Retry affordance (Stage 1).
+                        val text = when {
+                            reply.isError -> reply.text + " — say 'retry' to try again."
+                            else -> reply.text.ifBlank { "(the model returned no text)" }
+                        }
+                        m.copy(text = text)
                     } else m
                 }
             }

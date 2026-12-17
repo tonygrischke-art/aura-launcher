@@ -200,6 +200,31 @@ fun AuraHomeScreen(
                 fontSize = 11.sp
             )
             Spacer(Modifier.weight(1f))
+            // Stage 1: copy the last crash/error text to the clipboard.
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .clickable {
+                        val engine = com.aetheria.aura.geniex.GenieXInferenceEngine
+                            .getInstance(context)
+                        val text = engine.lastError ?: "no error recorded"
+                        val cm = context.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE
+                        ) as android.content.ClipboardManager
+                        cm.setPrimaryClip(
+                            android.content.ClipData.newPlainText("aura_last_error", text)
+                        )
+                        android.widget.Toast.makeText(
+                            context, "Last error copied", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("log", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
+            }
+            Spacer(Modifier.size(6.dp))
             Box(
                 Modifier
                     .size(40.dp)
@@ -209,6 +234,89 @@ fun AuraHomeScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text("⚙", color = AuraColors.Cyan, fontSize = 22.sp)
+            }
+        }
+
+        // Sidebar (from the "i like this one" mockup): right-edge vertical panel —
+        // hand (accessibility), scroll, camera, terminal (Termux), mic, gear.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val tileMod = Modifier
+                    .padding(vertical = 4.dp)
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlassBg)
+                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                // hand -> accessibility settings
+                Box(tileMod.clickable {
+                    launch(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) {
+                        val c = AuraColors.Cyan
+                        val w = size.width
+                        drawCircle(c, radius = w * 0.18f, center = Offset(w * 0.35f, size.height * 0.30f))
+                        drawLine(c, Offset(w * 0.35f, size.height * 0.48f),
+                            Offset(w * 0.35f, size.height * 0.90f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.35f, size.height * 0.62f),
+                            Offset(w * 0.78f, size.height * 0.80f), 2.4f, StrokeCap.Round)
+                    }
+                }
+                // scroll -> swipe down on the current screen (accessibility)
+                Box(tileMod.clickable {
+                    com.aetheria.aura.accessibility.AuraAccessibilityService.instance?.swipe("down")
+                }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) {
+                        val c = AuraColors.Cyan
+                        val w = size.width
+                        val h = size.height
+                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.30f, h * 0.55f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.12f, h * 0.35f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.30f, h * 0.15f), Offset(w * 0.48f, h * 0.35f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.70f, h * 0.45f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.52f, h * 0.65f), 2.4f, StrokeCap.Round)
+                        drawLine(c, Offset(w * 0.70f, h * 0.85f), Offset(w * 0.88f, h * 0.65f), 2.4f, StrokeCap.Round)
+                    }
+                }
+                // camera -> camera app
+                Box(tileMod.clickable {
+                    launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) {
+                        drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan)
+                    }
+                }
+                // terminal -> open Termux
+                Box(tileMod.clickable {
+                    launch(context.packageManager.getLaunchIntentForPackage("com.termux")
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.termux")))
+                }, contentAlignment = Alignment.Center) {
+                    Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
+                }
+                // mic -> voice input
+                Box(tileMod.clickable { onMic() }, contentAlignment = Alignment.Center) {
+                    CommandIcon(sendMode = false)
+                }
+                // gear -> settings hub
+                Box(tileMod.clickable { onGearClicked() }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(22.dp)) {
+                        val c = AuraColors.Cyan
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        drawCircle(c, radius = size.width * 0.20f, center = Offset(cx, cy),
+                            style = Stroke(width = 2.2f))
+                        for (i in 0 until 8) {
+                            val a = Math.toRadians(i * 45.0)
+                            drawLine(
+                                c,
+                                Offset((cx + kotlin.math.cos(a) * size.width * 0.30f).toFloat(),
+                                    (cy + kotlin.math.sin(a) * size.width * 0.30f).toFloat()),
+                                Offset((cx + kotlin.math.cos(a) * size.width * 0.44f).toFloat(),
+                                    (cy + kotlin.math.sin(a) * size.width * 0.44f).toFloat()),
+                                2.2f, StrokeCap.Round
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -325,7 +433,7 @@ fun AuraHomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .fillMaxHeight(0.52f)
-                        .padding(bottom = 24.dp),
+                        .padding(bottom = 96.dp),
                     state = list
                 ) {
                     items(messages) { m ->

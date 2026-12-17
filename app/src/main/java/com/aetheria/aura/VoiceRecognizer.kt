@@ -87,6 +87,8 @@ class VoiceRecognizer(private val context: Context) {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     ?.trim()
+                // Chat23 FIX 3: log the raw transcript for the contact evidence.
+                Log.i(TAG, "raw transcript: '$text'")
                 teardownRecognizer()
                 if (!text.isNullOrEmpty()) onResult?.invoke(text)
                 else onError?.invoke("I didn't catch that")

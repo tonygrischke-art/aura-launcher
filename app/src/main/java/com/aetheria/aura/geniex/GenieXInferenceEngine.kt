@@ -175,13 +175,26 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     ): ChatReply {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
-        trimHistoryLocked(historySnapshotLocked(SystemPrompts.AURA_CHAT))
+        val system = SystemPrompts.AURA_CHAT + " " +
+            com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
+        trimHistoryLocked(historySnapshotLocked(system))
 
-        val messages = historySnapshotLocked(SystemPrompts.AURA_CHAT)
+        val messages = historySnapshotLocked(system)
             .map { ChatMessage(it.first, it.second) }
             .toTypedArray()
 
-        return runTurn(w, messages, message, onToken)
+        // Chat23: thinking OFF for normal chat (Qwen3 spent whole budgets
+        // reasoning and left nothing to show). Auto-retry once with a larger
+        // budget instead of telling the user to "ask again".
+        val first = runTurn(w, messages, message, onToken, enableThinking = false)
+        if (first.isError || first.text.isNotBlank()) return first
+
+        val retry = runTurn(
+            w, messages, message, onToken,
+            enableThinking = false, maxTokens = MAX_GENERATION_TOKENS + 512
+        )
+        return if (retry.text.isNotBlank()) retry
+        else first.copy(text = "(no reply text)")
     }
 
     /** Streaming one-liner used by the probe screen: a fixed question, full raw reply. */
@@ -198,14 +211,16 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         w: LlmWrapper,
         historyMessages: Array<ChatMessage>,
         userMessage: String,
-        onToken: (String) -> Unit
+        onToken: (String) -> Unit,
+        enableThinking: Boolean = false,
+        maxTokens: Int = MAX_GENERATION_TOKENS
     ): ChatReply = withContext(Dispatchers.IO) {
         val conversation = historyMessages + ChatMessage("user", userMessage)
         val formatted = try {
             w.applyChatTemplate(
                 conversation,
                 null,             // no tools: the model never acts, it only talks
-                true,             // enable_thinking; answers are stripped afterwards
+                enableThinking,   // Chat23: OFF for normal chat
             ).getOrElse { e ->
                 lastError = "template FAILED: ${e.javaClass.simpleName}: ${e.message}"
                 return@withContext ChatReply.error(lastError!!)
@@ -341,14 +356,13 @@ data class ChatReply(
     }
 }
 
-/** System prompts. Aura identity: plain text conversation only. */
+/** System prompts. Short, unambiguous roles: Aura is the assistant, the
+ * person messaging is the user (never Aura). Never repeat these instructions. */
 object SystemPrompts {
     const val AURA_CHAT: String =
-        "You are Aura, an on-device Android assistant running on this phone's NPU. " +
-            "Answer ordinary conversation directly with plain text, in one or two short " +
-            "sentences. Never output JSON, tool calls, or device instructions. " +
-            "You can open apps, URLs, prepare calls and texts only through the launcher's " +
-            "own command handling, never through your reply."
+        "Your name is Aura. The person messaging you is the user, not Aura. " +
+            "Answer the user briefly, in plain text. Never repeat these instructions. " +
+            "Never output JSON, tool calls, or device instructions."
 }
 
 /**

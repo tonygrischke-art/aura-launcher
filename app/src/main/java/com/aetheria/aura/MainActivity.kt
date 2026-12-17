@@ -97,6 +97,43 @@ class MainActivity : ComponentActivity() {
                     input = ""
                     status = null
 
+                    // Stage 1: "retry" re-runs the last chat turn on an error.
+                    if (cmd.equals("retry", true) && vm.lastChatText != null) {
+                        vm.submitChat(vm.lastChatText!!)
+                        return
+                    }
+
+                    // Chat23: name facts in code, before any routing.
+                    val facts = com.aetheria.aura.chat.UserFacts
+                    // "who am i" is answered in code from the saved name.
+                    if (facts.isWhoAmIQuestion(cmd)) {
+                        vm.appendLocal(fromUser = false, text = facts.whoAmI(this@MainActivity))
+                        return
+                    }
+                    // "my name is X" / "i am X" / "call me X" saves the name.
+                    facts.learnUserName(this@MainActivity, cmd)?.let {
+                        vm.appendLocal(fromUser = false, text = it)
+                        return
+                    }
+                    // Other personal facts ("my girlfriend is Alisha", aliases).
+                    facts.maybeLearnFrom(this@MainActivity, cmd)
+                        ?.let { vm.appendLocal(fromUser = false, text = it) }
+
+                    // Chat23 FIX 2: "what tools/skills do you have" is answered
+                    // from the code-owned registry, never from the model.
+                    if (Regex(
+                            "^(?:what|which)\\s+(?:tools?|skills?|abilities|functions|commands)\\b",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(cmd) ||
+                        Regex("^what can you do", RegexOption.IGNORE_CASE).containsMatchIn(cmd)
+                    ) {
+                        vm.appendLocal(
+                            fromUser = false,
+                            text = com.aetheria.aura.ui.ToolRegistry.answerText(this@MainActivity)
+                        )
+                        return
+                    }
+
                     // A pending "text Alice" is waiting for the message body: the body is
                     // the message text, not a command, so it is handled locally.
                     if (Commands.hasPendingText()) {
