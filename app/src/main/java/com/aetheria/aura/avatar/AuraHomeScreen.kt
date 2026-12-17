@@ -88,16 +88,19 @@ private enum class DockIcon { PHONE, MESSAGE, GLOBE, CAMERA }
  * while direct draw primitives work (see CommandIcon below).
  */
 private fun DrawScope.drawDockIcon(icon: DockIcon, col: Color) {
-    val sw = 1.6f
+    // Size-relative units: the glyph fills the tile at ANY canvas size
+    // (absolute-unit coordinates rendered tiny at 22dp sidebar tiles).
+    val u = size.width / 24f
+    val sw = 1.6f * u
     when (icon) {
         DockIcon.PHONE -> {
             // stylized handset: a diagonal pill
             rotate(45f) {
                 drawRoundRect(
                     color = col,
-                    topLeft = Offset(7.5f, 8.5f),
-                    size = Size(9f, 7f),
-                    cornerRadius = CornerRadius(3.5f, 3.5f),
+                    topLeft = Offset(7.5f * u, 8.5f * u),
+                    size = Size(9f * u, 7f * u),
+                    cornerRadius = CornerRadius(3.5f * u, 3.5f * u),
                     style = Stroke(width = sw)
                 )
             }
@@ -106,36 +109,36 @@ private fun DrawScope.drawDockIcon(icon: DockIcon, col: Color) {
             // speech bubble + tail
             drawRoundRect(
                 color = col,
-                topLeft = Offset(3f, 5f),
-                size = Size(18f, 12f),
-                cornerRadius = CornerRadius(3.5f, 3.5f),
+                topLeft = Offset(3f * u, 5f * u),
+                size = Size(18f * u, 12f * u),
+                cornerRadius = CornerRadius(3.5f * u, 3.5f * u),
                 style = Stroke(width = sw)
             )
-            drawLine(col, Offset(9f, 16.8f), Offset(6f, 21f), sw, StrokeCap.Round)
-            drawLine(col, Offset(12f, 16.8f), Offset(10f, 21f), sw, StrokeCap.Round)
+            drawLine(col, Offset(9f * u, 16.8f * u), Offset(6f * u, 21f * u), sw, StrokeCap.Round)
+            drawLine(col, Offset(12f * u, 16.8f * u), Offset(10f * u, 21f * u), sw, StrokeCap.Round)
         }
         DockIcon.GLOBE -> {
-            drawCircle(col, radius = 9f, center = Offset(12f, 12f), style = Stroke(width = sw))
-            drawLine(col, Offset(3f, 12f), Offset(21f, 12f), sw, StrokeCap.Round)
+            drawCircle(col, radius = 9f * u, center = Offset(12f * u, 12f * u), style = Stroke(width = sw))
+            drawLine(col, Offset(3f * u, 12f * u), Offset(21f * u, 12f * u), sw, StrokeCap.Round)
             drawOval(
                 color = col,
-                topLeft = Offset(12f, 3.5f),
-                size = Size(0.01f, 17f),
+                topLeft = Offset(12f * u, 3.5f * u),
+                size = Size(0.01f * u, 17f * u),
                 style = Stroke(width = sw)
             )
         }
         DockIcon.CAMERA -> {
             drawRoundRect(
                 color = col,
-                topLeft = Offset(3f, 7f),
-                size = Size(18f, 12f),
-                cornerRadius = CornerRadius(2.5f, 2.5f),
+                topLeft = Offset(3f * u, 7f * u),
+                size = Size(18f * u, 12f * u),
+                cornerRadius = CornerRadius(2.5f * u, 2.5f * u),
                 style = Stroke(width = sw)
             )
-            drawLine(col, Offset(9f, 7f), Offset(9f, 4.5f), sw, StrokeCap.Round)
-            drawLine(col, Offset(9f, 4.5f), Offset(15f, 4.5f), sw, StrokeCap.Round)
-            drawLine(col, Offset(15f, 4.5f), Offset(15f, 7f), sw, StrokeCap.Round)
-            drawCircle(col, radius = 4f, center = Offset(12f, 13f), style = Stroke(width = sw))
+            drawLine(col, Offset(9f * u, 7f * u), Offset(9f * u, 4.5f * u), sw, StrokeCap.Round)
+            drawLine(col, Offset(9f * u, 4.5f * u), Offset(15f * u, 4.5f * u), sw, StrokeCap.Round)
+            drawLine(col, Offset(15f * u, 4.5f * u), Offset(15f * u, 7f * u), sw, StrokeCap.Round)
+            drawCircle(col, radius = 4f * u, center = Offset(12f * u, 13f * u), style = Stroke(width = sw))
         }
     }
 }
