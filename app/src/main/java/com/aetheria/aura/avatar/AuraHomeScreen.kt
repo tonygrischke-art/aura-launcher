@@ -94,16 +94,33 @@ private fun DrawScope.drawDockIcon(icon: DockIcon, col: Color) {
     val sw = 1.6f * u
     when (icon) {
         DockIcon.PHONE -> {
-            // stylized handset: a diagonal pill
-            rotate(45f) {
-                drawRoundRect(
-                    color = col,
-                    topLeft = Offset(7.5f * u, 8.5f * u),
-                    size = Size(9f * u, 7f * u),
-                    cornerRadius = CornerRadius(3.5f * u, 3.5f * u),
-                    style = Stroke(width = sw)
-                )
-            }
+            // Classic handset: a thick arc (the body) with two earpiece blocks.
+            // The old diagonal pill read as a small hollow ring at dock size.
+            val bodyW = 2.2f * u
+            drawArc(
+                color = col,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(4f * u, 5f * u),
+                size = Size(16f * u, 15f * u),
+                style = Stroke(width = bodyW, cap = StrokeCap.Round)
+            )
+            // earpiece ends
+            drawRoundRect(
+                color = col,
+                topLeft = Offset(3f * u, 13f * u),
+                size = Size(4f * u, 6f * u),
+                cornerRadius = CornerRadius(1.4f * u, 1.4f * u),
+                style = Stroke(width = sw)
+            )
+            drawRoundRect(
+                color = col,
+                topLeft = Offset(17f * u, 13f * u),
+                size = Size(4f * u, 6f * u),
+                cornerRadius = CornerRadius(1.4f * u, 1.4f * u),
+                style = Stroke(width = sw)
+            )
         }
         DockIcon.MESSAGE -> {
             // speech bubble + tail
