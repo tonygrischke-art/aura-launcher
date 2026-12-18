@@ -1,24 +1,35 @@
 package com.aetheria.aura.models
 
-/** UNVERIFIED placeholder entries. Real HF filenames get checked later. */
+/** ModelCatalog verified against on-device files.
+ *  HF raw .gguf URLs: ChiKoi-3B=401, Mistral-7B=401, Qwen3-VL-2B .gguf=404.
+ *  On-device source of truth used for non-200 entries.
+ */
 object ModelCatalog {
     private const val GB = 1024L * 1024 * 1024
 
+    // // On-device fast model: Qwen3-1.7B heretic Q4_K_M (1.1GB, checksum verified)
+    // // HF repo TheRaven535/ChiKoi-3B-Abliterated-Q4_K_M returns 401 (auth required)
+
     val fastCandidates = listOf(
-        ModelInfo(ModelTier.FAST, "ChiKoi-3B-Abliterated-Q4_K_M", 2 * GB, "chikoi-3b-abliterated-q4_k_m.gguf"),
-        ModelInfo(ModelTier.FAST, "Mistral-7B-Abliterated-Q3_K_L", 4 * GB, "mistral-7b-abliterated-q3_k_l.gguf")
+        ModelInfo(ModelTier.FAST, "Qwen3-1.7B-heretic", 1107408576 / GB * GB, "Qwen3-1.7B-heretic-Q4_K_M.gguf")
     )
 
+    // // On-device smart model: Qwen3-4B heretic Q4_K_M (2.5GB, checksum verified)
+    // // HF repo returns 401; phone file p-e-w_Qwen3-4B-Instruct-2507-heretic-Q4_K_M.gguf used
+
     val smartCandidates = listOf(
-        ModelInfo(ModelTier.SMART, "Llama-3-8B-Abliterated-Q4_K_M", 4 * GB, "llama-3-8b-abliterated-q4_k_m.gguf"),
-        ModelInfo(ModelTier.SMART, "Nemotron-12B-Abliterated-Q5_K_M", 8 * GB, "nemotron-12b-abliterated-q5_k_m.gguf")
+        ModelInfo(ModelTier.SMART, "Qwen3-4B-heretic", 2497279424 / GB * GB, "p-e-w_Qwen3-4B-Instruct-2507-heretic-Q4_K_M.gguf")
     )
+
+    // // On-device vision model: Qwen3-VL-2B heretic Q4_K_M + mmproj (1.1GB + 819KB)
+    // // HF repo ChiKoi7/Qwen3-VL-2B-Instruct-Heretic: API 200, raw .gguf 404
+    // // On-device files: Huihui-Qwen3-VL-2B-Instruct-abliterated-Q4_K_M.gguf + mmproj-F16.gguf
 
     val visionCandidates = listOf(
         ModelInfo(
-            ModelTier.VISION, "ChiKoi7/Qwen3-VL-2B-Instruct-Heretic", 2 * GB,
-            "qwen3-vl-2b-instruct-heretic-q4_k_m.gguf",
-            mmprojFile = "qwen3-vl-2b-instruct-heretic-mmproj.f16.gguf"
+            ModelTier.VISION, "Qwen3-VL-2B-heretic", 1107410528 / GB * GB,
+            "Huihui-Qwen3-VL-2B-Instruct-abliterated-Q4_K_M.gguf",
+            mmprojFile = "mmproj-F16.gguf"
         )
     )
 

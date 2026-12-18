@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aetheria.aura.avatar.ChatMessage
 import com.aetheria.aura.geniex.GenieXInferenceEngine
+import com.aetheria.aura.models.ModelTier
+import com.aetheria.aura.models.TierRouter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
