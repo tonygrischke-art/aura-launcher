@@ -9,9 +9,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -732,9 +735,10 @@ fun AuraHomeScreen(
             }
             // The always-present customize trigger: long-press a slot to
             // reassign it, or tap this to fill an empty slot.
-            SidebarTile("Edit", onClick = {
-                editingIndex = slots.size
-            }) {
+            SidebarTile(
+                "Edit",
+                modifier = Modifier.clickable { editingIndex = slots.size }
+            ) {
                 Text("+", color = AuraColors.Cyan, fontSize = 18.sp)
             }
         }
@@ -1464,14 +1468,15 @@ private fun AppIcon(label: String, packageName: String) {
 }
 
 /**
- * One labeled sidebar tile (Chat27): a 44dp glass box with a centered
- * 22dp glyph (same footprint as the mic) plus a small text label under it.
- * Chat34: accepts a modifier so the rail can add long-press.
+ * One labeled sidebar tile: a 44dp glass box with a centered 22dp glyph
+ * (same footprint as the mic) plus a small text label under it.
+ * The CALLER supplies the interaction (click / combinedClickable) via
+ * [modifier] — never both a pointerInput and a clickable on one tile:
+ * the inner clickable consumes the tap and the tile goes dead (Chat34 fix).
  */
 @Composable
 private fun SidebarTile(
     label: String,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
     glyph: @Composable () -> Unit
 ) {
@@ -1481,8 +1486,7 @@ private fun SidebarTile(
             .width(46.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(GlassBg)
-            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-            .clickable { onClick() },
+            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp)),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { glyph() }
@@ -1496,13 +1500,24 @@ private fun SidebarTile(
     }
 }
 
-/** Chat34: a rail slot — tap runs it, long-press opens its picker. */
+/**
+ * Chat34: a rail slot — ONE gesture modifier for both tap and long-press
+ * (a pointerInput next to a clickable on the same node dead-taps; that was
+ * the "side buttons not working" bug). The tile itself adds no interaction,
+ * so this detector owns the gestures cleanly.
+ */
 @Composable
 private fun RailSlot(slot: SidebarSlot, onTap: () -> Unit, onLongPress: () -> Unit) {
-    val gesture = Modifier.pointerInput(slot.id) {
-        detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() })
-    }
-    SidebarTile(slot.label, onClick = {}, modifier = gesture) {
+    val interactionSource = remember { MutableInteractionSource() }
+    SidebarTile(
+        slot.label,
+        modifier = Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onLongClick = onLongPress,
+            onClick = onTap
+        )
+    ) {
         SlotGlyph(slot)
     }
 }
