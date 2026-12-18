@@ -40,4 +40,23 @@ class CatalogInvariantsTest {
             }
         }
     }
+
+    @Test fun `catalog sizes are the exact byte counts of the on-device files`() {
+        assertEquals("fast size must equal the on-device byte count", 1107408576L, ModelCatalog.fastCandidates.single().sizeBytes)
+        assertEquals("smart size must equal the on-device byte count", 2497279424L, ModelCatalog.smartCandidates.single().sizeBytes)
+        assertEquals("vision size must equal the on-device byte count", 1107410528L, ModelCatalog.visionCandidates.single().sizeBytes)
+    }
+
+    @Test fun `sizes above 1GiB are never rounded to a whole GiB`() {
+        // N / GB * GB in Long arithmetic truncates to 1 GiB, 2 GiB — the exact bug this guards.
+        val gib = 1024L * 1024 * 1024
+        for (model in ModelCatalog.allCandidates) {
+            if (model.sizeBytes > gib) {
+                assertTrue(
+                    "model ${model.name} size ${model.sizeBytes} is a whole GiB — looks truncated; use the raw byte count",
+                    model.sizeBytes % gib != 0L
+                )
+            }
+        }
+    }
 }

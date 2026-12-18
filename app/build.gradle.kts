@@ -25,9 +25,9 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 37
-        versionName = "0.1.0-aura-Chat37"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat37\"")
+        versionCode = 38
+        versionName = "0.1.0-aura-Chat38"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat38\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
