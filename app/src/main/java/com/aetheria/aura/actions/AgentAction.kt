@@ -3,8 +3,6 @@ package com.aetheria.aura.actions
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityService
 import com.aetheria.aura.safety.SafetyLayer
 
 /** Extended action schema for the Agent Loop.
@@ -109,12 +107,14 @@ sealed class AgentAction {
                                 } catch (_: Exception) {
                                     null
                                 }
+
                                 if (label?.lowercase()?.contains(target.lowercase()) == true) {
                                     pm.getLaunchIntentForPackage(packageInfo.packageName)
                                 } else {
                                     null
                                 }
                             }
+                            ?: pm.getLaunchIntentForPackage(target)
                     } else {
                         pm.getLaunchIntentForPackage(target)
                     }
@@ -155,7 +155,6 @@ sealed class AgentAction {
 
             is Call -> {
                 val cleanNumber = phoneNumber.replace(Regex("[^0-9+]"), "")
-
                 if (cleanNumber.isEmpty()) {
                     AgentActionResult.Error("Empty phone number")
                 } else {
@@ -168,7 +167,7 @@ sealed class AgentAction {
                         if (confirm &&
                             SafetyLayer.requiresConfirmation("call", cleanNumber) &&
                             ctx.checkSelfPermission(android.Manifest.permission.CALL_PHONE) !=
-                                PackageManager.PERMISSION_GRANTED
+                            PackageManager.PERMISSION_GRANTED
                         ) {
                             AgentActionResult.Error(
                                 "CALL_PHONE permission not granted and confirmation required"
@@ -182,14 +181,15 @@ sealed class AgentAction {
                             "Security error placing call: ${e.message}"
                         )
                     } catch (e: Exception) {
-                        AgentActionResult.Error("Failed to place call: ${e.message}")
+                        AgentActionResult.Error(
+                            "Failed to place call: ${e.message}"
+                        )
                     }
                 }
             }
 
             is SendSms -> {
                 val cleanNumber = phoneNumber.replace(Regex("[^0-9+]"), "")
-
                 if (cleanNumber.isEmpty()) {
                     AgentActionResult.Error("Empty phone number")
                 } else {
@@ -203,7 +203,7 @@ sealed class AgentAction {
                         if (confirm &&
                             SafetyLayer.requiresConfirmation("send_sms", cleanNumber) &&
                             ctx.checkSelfPermission(android.Manifest.permission.SEND_SMS) !=
-                                PackageManager.PERMISSION_GRANTED
+                            PackageManager.PERMISSION_GRANTED
                         ) {
                             AgentActionResult.Error(
                                 "SEND_SMS permission not granted and confirmation required"
@@ -213,9 +213,13 @@ sealed class AgentAction {
                             AgentActionResult.Success("SMS intent sent to: $cleanNumber")
                         }
                     } catch (e: SecurityException) {
-                        AgentActionResult.Error("Security error sending SMS: ${e.message}")
+                        AgentActionResult.Error(
+                            "Security error sending SMS: ${e.message}"
+                        )
                     } catch (e: Exception) {
-                        AgentActionResult.Error("Failed to send SMS: ${e.message}")
+                        AgentActionResult.Error(
+                            "Failed to send SMS: ${e.message}"
+                        )
                     }
                 }
             }
@@ -228,13 +232,16 @@ sealed class AgentAction {
                 }
             }
 
-            is Wait -> AgentActionResult.Success("Waited ${timeoutMs}ms ${condition ?: ""}")
+            is Wait ->
+                AgentActionResult.Success("Waited ${timeoutMs}ms ${condition ?: ""}")
 
-            is AskUser -> AgentActionResult.Success(
-                "Asked user: $question (simulated response awaited)"
-            )
+            is AskUser ->
+                AgentActionResult.Success(
+                    "Asked user: $question (simulated response awaited)"
+                )
 
-            is Done -> AgentActionResult.Success("Task completed: $summary")
+            is Done ->
+                AgentActionResult.Success("Task completed: $summary")
 
             is Fail -> {
                 SafetyLayer.logAction(
@@ -248,53 +255,24 @@ sealed class AgentAction {
                 AgentActionResult.Error(reason)
             }
 
-            is SemanticTap -> {
-                val service = AuraAccessibilityService.instance
-                if (service != null) {
-                    val node = service.findNodeByText(label)
-                    if (node != null) {
-                        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                            AgentActionResult.Success("Tapped: $label")
-                        } else {
-                            AgentActionResult.Error("Failed to tap: $label")
-                        }
-                    } else {
-                        AgentActionResult.Error("Node not found for: $label")
-                    }
-                } else {
-                    AgentActionResult.Error("Accessibility service not enabled")
-                }
-            }
+            // Deliberately unimplemented in Chat19: these report failure
+            // instead of faking success. Never claim a gesture happened.
+            is SemanticTap ->
+                AgentActionResult.Error(
+                    "SemanticTap not implemented: '$label'" +
+                        if (fallback != null) " (fallback: $fallback)" else ""
+                )
 
-            is Scroll -> {
-                val service = AuraAccessibilityService.instance
-                if (service != null) {
-                    service.swipe("forward", steps)
-                    AgentActionResult.Success("Swiped $direction x$steps step(s)")
-                } else {
-                    AgentActionResult.Error("Accessibility service not enabled")
-                }
-            }
+            is Scroll ->
+                AgentActionResult.Error(
+                    "Scroll not implemented: $direction x$steps step(s)"
+                )
 
-            Home -> {
-                val service = AuraAccessibilityService.instance
-                if (service != null) {
-                    service.performGlobalAction(AccessibilityService.ACTION_HOME)
-                    AgentActionResult.Success("Pressed home")
-                } else {
-                    AgentActionResult.Error("Accessibility service not enabled")
-                }
-            }
+            Home ->
+                AgentActionResult.Error("Home not implemented")
 
-            Back -> {
-                val service = AuraAccessibilityService.instance
-                if (service != null) {
-                    service.performGlobalAction(AccessibilityService.ACTION_BACK)
-                    AgentActionResult.Success("Pressed back")
-                } else {
-                    AgentActionResult.Error("Accessibility service not enabled")
-                }
-            }
+            Back ->
+                AgentActionResult.Error("Back not implemented")
         }
     }
 }
@@ -303,7 +281,6 @@ sealed class AgentAction {
  *  Distinguishes between success, permission/confirmation errors, and other errors.
  */
 sealed class AgentActionResult {
-
     data class Success(
         val message: String? = null,
         val action: AgentAction? = null
