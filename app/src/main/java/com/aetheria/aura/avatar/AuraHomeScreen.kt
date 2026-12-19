@@ -425,7 +425,7 @@ fun AuraHomeScreen(
                     .background(GlassBg)
                     .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
                     .clickable { onScreenContextClick() }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(start = 14.dp, end = 56.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
