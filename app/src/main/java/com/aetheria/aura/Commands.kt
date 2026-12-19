@@ -43,7 +43,7 @@ object Commands {
     }
 
     fun run(a: Activity, raw: String): String? = try {
-        handle(a, raw.trim().replace(Regex("^(hey )?eve[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))
+        handle(a, raw.trim().replace(Regex("^((hey )?eve|aura)[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))
     } catch (e: Exception) {
         "That failed: ${e.message}"
     }
