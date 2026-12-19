@@ -57,7 +57,7 @@ object CommandRouter {
         // body; the check is kept as a guard so a body can never be read as a command.
         if (Commands.hasPendingText()) return RoutedCommand.Chat
 
-        val c = cmd.replace(Regex("^(hey )?aura[, ]+", RegexOption.IGNORE_CASE), "")
+        val c = cmd.replace(Regex("^(hey )?eve[, ]+", RegexOption.IGNORE_CASE), "")
             .trimEnd('.', '!', '?')
             .trim()
         if (c.isEmpty()) return RoutedCommand.Chat

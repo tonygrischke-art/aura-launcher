@@ -43,7 +43,7 @@ object Commands {
     }
 
     fun run(a: Activity, raw: String): String? = try {
-        handle(a, raw.trim().replace(Regex("^(hey )?aura[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))
+        handle(a, raw.trim().replace(Regex("^(hey )?eve[, ]+", RegexOption.IGNORE_CASE), "").trimEnd('.', '!', '?'))
     } catch (e: Exception) {
         "That failed: ${e.message}"
     }
@@ -175,7 +175,7 @@ object Commands {
             a.startActivity(
                 android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
             )
-            return "Grant Aura Do Not Disturb access in Settings, then ask again."
+            return "Grant Eve Do Not Disturb access in Settings, then ask again."
         }
         return try {
             nm.setInterruptionFilter(

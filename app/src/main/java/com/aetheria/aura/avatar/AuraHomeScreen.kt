@@ -659,7 +659,7 @@ fun AuraHomeScreen(
                     Box(Modifier.padding(vertical = 10.dp)) {
                         if (input.isEmpty()) {
                             Text(
-                                "Ask Aura…",
+                                "Ask Eve…",
                                 color = Color.White.copy(alpha = 0.4f),
                                 fontSize = 15.sp
                             )

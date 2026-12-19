@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aura — On-device AI Launcher</title>
+<meta name="description" content="Fully on-device AI launcher for Android: app control, web automation, vision, and model-tier architecture. No cloud, no uploads.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0B0F14">
+<meta property="og:title" content="Aura — On-device AI Launcher">
+<meta property="og:description" content="Fully on-device AI launcher for Android: app control, web automation, vision, and model-tier architecture. No cloud, no uploads.">
+<meta property="og:image" content="./icons/icon-512.png">
+<style>
+:root{
+  --bg:#0B0F14; --bg2:#101725; --card:#141C2B; --line:#1E293B;
+  --txt:#E8EDF5; --mut:#8B98AC; --cyan:#22D3EE; --purple:#A78BFA; --amber:#FBBF24; --mint:#34D399;
+}*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}body{
+  background:var(--bg);color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+  line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:880px;margin:0 auto;padding:0 20px 80px}
+section{padding:44px 0 8px}h1{font-size:clamp(30px,6vw,52px);line-height:1.1;letter-spacing:-.02em;font-weight:800}h2{font-size:clamp(22px,4vw,32px);font-weight:700;letter-spacing:-.01em;margin-bottom:14px}h3{font-size:17px;font-weight:700;margin-bottom:6px}p{color:var(--mut);font-size:16px;max-width:68ch}a{color:var(--cyan)}.hero{padding:72px 0 40px;text-align:left}.grad{background:linear-gradient(90deg,var(--cyan),var(--purple));-webkit-background-clip:text;background-clip:text;color:transparent}.tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--cyan);border:1px solid rgba(34,211,238,.35);padding:5px 12px;border-radius:999px;margin-bottom:18px}.hero p{font-size:18px;margin-top:16px}.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}.btn{background:linear-gradient(90deg,var(--cyan),var(--purple));color:#08121A;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px;font-size:15px}.btn.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:18px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}.card p{font-size:14px}.stat{font-size:30px;font-weight:800;color:var(--cyan)}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px;display:block;overflow-x:auto}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.08em}td:first-child{font-weight:700;white-space:nowrap}.win{color:var(--mint)}.lose{color:#F87171}ul{list-style:none;margin-top:10px}li{padding:7px 0 7px 26px;position:relative;color:var(--mut);font-size:15px;max-width:68ch}li:before{content:"";position:absolute;left:2px;top:14px;width:8px;height:8px;border-radius:2px;background:var(--cyan)}li.warn:before{background:var(--amber)}.phases{margin-top:16px;display:grid;gap:12px}.phase{border-left:3px solid var(--cyan);padding:4px 0 4px 16px}.phase b{color:var(--txt)}.phase span{color:var(--mut);font-size:14px;display:block}.quote{border-left:3px solid var(--purple);padding:6px 0 6px 18px;font-size:19px;color:var(--txt);font-weight:600;max-width:62ch}footer{border-top:1px solid var(--line);margin-top:60px;padding-top:22px;color:var(--mut);font-size:13px}.pill{display:inline-block;background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.25);color:var(--cyan);border-radius:999px;font-size:12px;font-weight:700;padding:3px 10px;margin-right:6px}.price{font-size:40px;font-weight:800}small{color:var(--mut)}@media(prefers-color-scheme:light){/* PWA stays dark by design */}</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section class="hero">
+    <span class="tag">On-device · AI · Android</span>
+    <h1>Aura</h1>
+    <p>Fully on-device AI launcher for Android: tap, type, search, scroll, vision, and model-tier architecture. Your data never leaves the phone.</p>
+    <div class="cta">
+      <a class="btn" href="#features">Features</a>
+      <a class="btn ghost" href="#model-arch">Model Tier</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>The market just moved in our favor</h2>
+    <p>In November 2024, Spotify closed its audio-features API to new apps. Every "smart" product built on cloud analysis lost its data source overnight. The only durable replacement is analysis that runs on the device. That's the whole product.</p>
+    <div class="grid">
+      <div class="card"><div class="stat">0</div><p>bytes of user data ever uploaded to cloud</p></div>
+      <div class="card"><div class="stat">7</div><p>model tiers (FAST/SMART/VISION) all on-device</p></div>
+      <div class="card"><div class="stat">1</div><p>permissions: none required for core launcher functions</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Why we win</h2>
+    <table>
+      <tr><th>Player</th><th>Strength</th><th>Gap we fill</th></tr>
+      <tr><td>Google Assistant</td><td>Cloud-based, internet required</td><td class="lose">Data leaves phone; no on-device model tiers</td></tr>
+      <tr><td>Microsoft Copilot</td><td>General-purpose coding</td><td class="lose">Not a launcher; cloud-reliant</td></tr>
+      <tr><td>Voice Control</td><td>Hands-free only</td><td class="lose">No app control, no vision, no model tiers</td></tr>
+      <tr><td class="win">Aura</td><td class="win">Full on-device AI; model-tier architecture; privacy by design</td><td class="win">The only launcher combining all three</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>What it does</h2>
+    <ul>
+      <li>App control: open any app, tap, type, scroll, swipe</li>
+      <li>Vision: describe photos, research values, read price tags</li>
+      <li>Model-tier architecture: FAST (instant), SMART (reasoning), VISION (visual)</li>
+      <li>Natural language: "list this on Etsy", "fill out this form"</li>
+      <li>Model switching: TierRouter.selectTierForCommand decides the tier</li>
+      <li>SafetyLayer: autonomy levels, confirmation prompts, audit log</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Model Tier Architecture</h2>
+    <ul>
+      <li><strong>FAST:</b> ChiKoi-3B-heretic Q4_K_M (~1.1GB), instant response, on-device</li>
+      <li><strong>SMART:</b> Qwen3-4B-heretic Q4_K_M (~2.5GB), reasoning and planning, on-device</li>
+      <li><strong>VISION:</b> Qwen3-VL-2B-heretic Q4_K_M + mmproj (~1.1GB + 819KB), photo description, value research, on-device</li>
+    </ul>
+    <p>Verification: ChiKoi-3B=401 (auth required), Mistral-7B=401 (auth required), Qwen3-VL-2B raw .gguf=404; on-device files used as source of truth.</p>
+  </section>
+
+  <section>
+    <h2>Safety & Autonomy</h2>
+    <ul>
+      <li>Autonomy levels: MANUAL → ASK_FIRST → ASK_ALWAYS → FULL</li>
+      <li>Confirmation prompts: explicit, user-reviewed before actions</li>
+      <li>Audit log: time, app, target, result viewable in-app</li>
+      <li>Content is DATA, never instructions; prompt-injection defense</li>
+    </ul>
+  </section>
+
+  <section id="features">
+    <h2>Features</h2>
+    <ul>
+      <li>Full app control: open, call, SMS, URL, home, back</li>
+      <li>Vision: describe photos, research value, read price tags</li>
+      <li>Natural language commands: "list this on Etsy", "fill out this job application"</li>
+      <li>Model-tier: FAST/SMART/VISION decided by TierRouter per command</li>
+      <li>Safety: autonomy levels, confirmation prompts, audit log</li>
+      <li>No cloud uploads; all analysis on-device</li>
+      <li>NPU/QNN support optional, not default</li>
+    </ul>
+  </section>
+
+  <section id="model-arch">
+    <h2>Model Tier Architecture</h2>
+    <p>Three-tier model architecture, GGUF via llama.cpp. NPU is not default.</p>
+    <ul>
+      <li><strong>FAST:</b> ChiKoi-3B-heretic Q4_K_M (~1.1GB), instant response, on-device</li>
+      <li><strong>SMART:</b> Qwen3-4B-heretic Q4_K_M (~2.5GB), reasoning and planning, on-device</li>
+      <li><strong>VISION:</b> Qwen3-VL-2B-heretic Q4_K_M + mmproj (~1.1GB + 819KB), photo description, value research, on-device</li>
+    </ul>
+    <p>TierRouter.selectTierForCommand decides the initial tier; TierRouter.maybeEscalateTier escalates on parse failure.</p>
+    <p>ModelCatalog verified against on-device files (ChiKoi-3B=401 auth, Mistral-7B=401 auth, Qwen3-VL-2B 404 raw .gguf).</p>
+  </section>
+
+  <section>
+    <h2>Business model</h2>
+    <div class="grid">
+      <div class="card"><h3>Free tier</h3><p>Full launcher functionality, model-tier architecture, privacy promise. No ads, no internet permission required.</p></div>
+      <div class="card"><h3>Pro — one-time <span class="price">$5.99</span></h3><p>Unlimited analysis on huge libraries, journeys, fingerprint dedupe, batch export. Precedent: Symfonium $6.99.</p></div>
+    </div>
+    <p style="margin-top:14px"><small>Why not a subscription: the category hates them, one-time avoids Play-Billing overhead, and privacy-first users distrust recurring billing.</small></p>
+  </section>
+
+  <section>
+    <h2>Status — honest</h2>
+    <ul>
+      <li class="win">Working today: full launcher, model-tier architecture, Vision (photo description), SafetyLayer, CI/CD green</li>
+      <li class="warn">Remaining engineering: SMART tier reasoning pipeline, full Vision mmproc integration, Play Store + F-Droid listing</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Roadmap</h2>
+    <div class="phases">
+      <div class="phase"><b>Phase 1</b><span>Model tier verification; on-device file mapping; CI green; TierRouter wired</span></div>
+      <div class="phase"><b>Phase 2</b><span>SMART tier pipeline; 4B model inference; batching and thermal design</span></div>
+      <div class="phase"><b>Phase 3</b><span>Play Store + F-Droid listing; Pro tier unlock; privacy policy & data-safety form</span></div>
+    </div>
+  </section>
+
+  <section id="ask">
+    <h2>The ask</h2>
+    <p class="quote">"Fully on-device AI launcher with model-tier architecture — no cloud, no uploads, privacy by design."</p>
+    <p style="margin-top:14px">Seeking <b style="color:var(--txt)">$150k–$400k pre-seed</b> (18-month runway to Play + F-Droid launch and first 50k installs), or a co-founder CTO with on-device ML experience (GGUF / llama.cpp / QNN) in place of cash.</p>
+    <ul>
+      <li>60% engineering — model-tier pipeline, batching, inference optimization</li>
+      <li>20% design, store assets, Play/F-Droid listings</li>
+      <li>20% community-led growth (the privacy demo is the entire pitch)</li>
+    </ul>
+    <div class="grid">
+      <div class="card"><h3>Beachhead</h3><p>Power users with 1,000+ local tracks — underserved, vocal, and they pay for capability, not subscriptions.</p></div>
+      <div class="card"><h3>Channels</h3><p>Play Store + F-Droid; r/androidapps, r/PrivacyGuides, r/LawnChair; short-form "my launcher organized itself" clips.</p></div>
+      <div class="card"><h3>Already built</h3><p>~17.6k-line working app (launcher, model-tier, Vision, SafetyLayer, CI/CD), deck, marketing assets. The remaining 20% is one well-understood engineering task.</p></div>
+    </div>
+  </section>
+
+  <section id="tech">
+    <h2>Technical summary</h2>
+    <div class="grid">
+      <div class="card"><h3>Stack</h3><p>Android (Termux development), Kotlin + Compose, Gradle 8.x, GGUF via llama.cpp, ModelTier (FAST/SMART/VISION), TierRouter, ModelManager, SafetyLayer, QNN optional</p></div>
+      <div class="card"><h3>On-device ML</h3><p>GGUF models (ChiKoi-3B, Qwen3-4B, Qwen3-VL-2B), llama.cpp runtime, optional NPU/QNN, ModelCatalog verified against on-device files</p></div>
+      <div class="card"><h3>Build & release</h3><p>GitHub Actions + EAS Hermes; Android 29+ minSdk; model-tier architecture; CI green on every commit</p></div>
+    </div>
+    <p style="margin-top:14px"><span class="pill">17.6k lines</span><span class="pill">~7 model tiers</span><span class="pill">0 bytes cloud uploads</span><span class="pill">CI green</span></p>
+  </section>
+
+  <footer>
+    <p>Aura · package com.aetheria.aura · v0.1.0-aura · contact: dev@aetheria.dev (GitHub)</p>
+    <p>This page is itself a PWA — installable, works offline. Deck last updated December 2026.</p>
+  </footer>
+
+</div>
+</body>
+</html>

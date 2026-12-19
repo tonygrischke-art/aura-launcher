@@ -14,7 +14,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:text="Aura"
+        android:text="Eve"
         android:textColor="#FFFFFF" />
     <Button
         android:id="@+id/notification_stop_button"

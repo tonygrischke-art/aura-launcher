@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Aura</string>
-    <string name="app_name_short">Aura</string>
-    <string name="accessibility_description">Aura Accessibility Service - observe and interact with on-screen elements</string>
+    <string name="app_name">Eve</string>
+    <string name="app_name_short">Eve</string>
+    <string name="accessibility_description">Eve Accessibility Service - observe and interact with on-screen elements</string>
 </resources>

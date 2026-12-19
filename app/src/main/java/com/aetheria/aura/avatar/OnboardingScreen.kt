@@ -107,12 +107,12 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "All set! Aura is ready for hands-free use.",
+                    text = "All set! Eve is ready for hands-free use.",
                     style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Say \"Hey Aura\" followed by a command to get started.",
+                    text = "Say \"Hey Eve\" followed by a command to get started.",
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                     color = Color.Gray
@@ -122,7 +122,7 @@ fun OnboardingScreen(
                     onContinue()
                     onSkip()
                 }) {
-                    Text(text = "Finish & Start Aura")
+                    Text(text = "Finish & Start Eve")
                 }
             }
         }

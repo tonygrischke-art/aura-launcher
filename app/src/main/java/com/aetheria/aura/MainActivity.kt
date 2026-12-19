@@ -170,8 +170,8 @@ class MainActivity : ComponentActivity() {
                     input = ""
                     status = null
 
-                    // Stage 2: "stop" / "Aura, stop" cancels generation immediately.
-                    if (cmd.equals("stop", true) || cmd.equals("aura stop", true) ||
+                    // Stage 2: "stop" / "Eve, stop" cancels generation immediately.
+                    if (cmd.equals("stop", true) || cmd.equals("eve stop", true) ||
                         cmd.equals("cancel", true)
                     ) {
                         vm.stop()
@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
                     if (facts.isWhoAreYouQuestion(cmd)) {
                         vm.appendLocal(
                             fromUser = false,
-                            text = "I'm Aura, your on-device assistant. " +
+                            text = "I'm Eve, your on-device assistant. " +
                                 "I run entirely on this phone's NPU."
                         )
                         return

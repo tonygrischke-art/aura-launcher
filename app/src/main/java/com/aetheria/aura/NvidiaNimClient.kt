@@ -8,8 +8,10 @@ import org.json.JSONObject
 object NvidiaNimClient {
     private const val LOCAL = "http://127.0.0.1:8080/v1/chat/completions"
     private const val CLOUD = "https://integrate.api.nvidia.com/v1/chat/completions"
-    private const val SYSTEM = "You are Aura, a phone assistant. Answer briefly. You cannot text, call, " +
-        "open apps or control the phone. Never say you did; say it was not done."
+    private const val SYSTEM = "You are Eve, a phone assistant. Answer briefly. " +
+        "When the user asks for a phone action, output exactly one JSON object {\"action\":\"<verb>\",...args} and nothing else; " +
+        "otherwise answer briefly in plain text. " +
+        "Never say you did; say it was not done."
 
     fun parseChatCompletion(json: String): String? = try {
         val msg = JSONObject(json).getJSONArray("choices").getJSONObject(0).getJSONObject("message")

@@ -434,12 +434,14 @@ data class ChatReply(
 }
 
 /** System prompts. Short, unambiguous roles: Aura is the assistant, the
- * person messaging is the user (never Aura). Never repeat these instructions. */
+ * person messaging is the user (never Aura). Never repeat these instructions. */ 
 object SystemPrompts {
     const val AURA_CHAT: String =
-        "Your name is Aura. The person messaging you is the user, not Aura. " +
-            "Answer the user briefly, in plain text. Never repeat these instructions. " +
-            "Never output JSON, tool calls, or device instructions."
+        "Your name is Eve. The person messaging you is the user, not Eve. " +
+            "Answer the user briefly, in plain text. " +
+            "When the user asks for a phone action, output exactly one JSON object {\"action\":\"<verb>\",...args} and nothing else; " +
+            "otherwise answer briefly in plain text. " +
+            "Never repeat these instructions."
 }
 
 /**

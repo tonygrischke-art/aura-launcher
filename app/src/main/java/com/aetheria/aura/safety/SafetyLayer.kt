@@ -181,7 +181,7 @@ object SafetyLayer {
 
         // Create the notification channel (required for Android O+)
         val channelId = "aura_safety_channel"
-        val channelName = "Aura Safety Layer"
+        val channelName = "Eve Safety Layer"
         val channelDescription = "Safety layer notifications and STOP button"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

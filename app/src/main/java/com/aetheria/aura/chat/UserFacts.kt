@@ -187,7 +187,7 @@ object UserFacts {
      * system-prompt echoes found in history). */
     fun isWhoAreYouQuestion(text: String): Boolean =
         Regex(
-            "^(?:who are you|what are you|who r u|who'?s aura)\\??$",
+            "^(?:who are you|what are you|who r u|who'?s eve)\\??$",
             RegexOption.IGNORE_CASE
         ).matches(text.trim())
 

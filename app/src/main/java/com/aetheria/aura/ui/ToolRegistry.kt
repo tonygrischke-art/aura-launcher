@@ -18,8 +18,7 @@ object ToolRegistry {
     data class Tool(
         val id: String,
         val title: String,
-        /** null = no special permission needed. */
-        val permission: String? = null
+        /** null = no special permission needed. */        val permission: String? = null
     )
 
     val tools: List<Tool> = listOf(
@@ -44,6 +43,20 @@ object ToolRegistry {
     fun unavailable(ctx: Context): List<Pair<Tool, String>> =
         tools.filterNot { isAvailable(ctx, it) }.map { it to reason(ctx, it) }
 
+    /** Generate a live tool section string from current state, for inclusion in the system prompt. */
+    fun promptSection(ctx: Context): String {
+        val avail = available(ctx)
+        val unavail = unavailable(ctx)
+        val sb = StringBuilder()
+        sb.append("\nAvailable tools:\n")
+        avail.forEach { sb.append("• ${it.title}\\n") }
+        if (unavail.isNotEmpty()) {
+            sb.append("\nUnavailable:\n")
+            unavail.forEach { (tool, why) -> sb.append("• ${tool.title} — $why\\n") }
+        }
+        return sb.toString().trimEnd()
+    }
+
     private fun isAvailable(ctx: Context, tool: Tool): Boolean = when (tool.permission) {
         null -> true
         "accessibility" -> AuraAccessibilityService.instance != null
@@ -64,8 +77,7 @@ object ToolRegistry {
         else -> "permission not granted"
     }
 
-    /** The chat-bubble answer, built in code from live permission state. */
-    fun answerText(ctx: Context): String {
+    /** The chat-bubble answer, built in code from live permission state. */    fun answerText(ctx: Context): String {
         val avail = available(ctx)
         val unavail = unavailable(ctx)
         val sb = StringBuilder()

@@ -78,8 +78,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         engine.resetHistory()
         fun isPromptEcho(m: ChatMessage): Boolean {
             if (m.fromUser || m.isStats) return false
-            return m.text.startsWith("You are Aura") ||
-                m.text.startsWith("Your name is Aura") ||
+            return m.text.startsWith("You are Eve") ||
+                m.text.startsWith("Your name is Eve") ||
                 m.text.contains("prepare calls and texts only through the launcher")
         }
         val pairs = messages
@@ -137,7 +137,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         currentJob = job
     }
 
-    /** Stop the in-flight generation immediately (stop button / "Aura, stop"). */
+    /** Stop the in-flight generation immediately (stop button / "Eve, stop"). */
     fun stop() {
         currentJob?.cancel()
         viewModelScope.launch { engine.stopGeneration() }
