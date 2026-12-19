@@ -88,8 +88,8 @@ class CommandRouterTest {
 
     @Test
     fun greetingPrefixIsStripped() {
-        assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("aura open camera"))
-        assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("hey aura open camera"))
+        assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("eve open camera"))
+        assertEquals(RoutedCommand.Local.Kind.OPEN_APP, kind("hey eve open camera"))
     }
 
     @Test
