@@ -104,12 +104,12 @@ class MainActivity : ComponentActivity() {
                     showChats = true
                 }
 
-                // Cold start (design spec): the main screen opens with the
-                // most recent conversation ready — never a blank shell.
+                // On launch/resume restore the last conversation instead of auto-creating one.
+                // newConversation() is only triggered by the explicit New Chat action.
                 LaunchedEffect(Unit) {
                     if (vm.currentConversationId() == null) {
                         val recent = vm.conversations().firstOrNull()
-                        if (recent != null) openChat(recent.id) else startNewChat()
+                        if (recent != null) openChat(recent.id)
                     }
                 }
                 val screenContext by com.aetheria.aura.ui.ScreenContextState.current
