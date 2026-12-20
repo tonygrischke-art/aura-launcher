@@ -98,6 +98,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isBlank() || _busy.value) return
         lastChatText = text
         append(ChatMessage(fromUser = true, text = text))
+        persist()  // save after user message
         _busy.value = true
         val bubbleIndex = _messages.value.size
         append(ChatMessage(fromUser = false, text = ""))

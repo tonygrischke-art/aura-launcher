@@ -68,3 +68,42 @@ class AgentActionParserTest {
         assertTrue("should be Unknown missing args", result == AuraAction.Unknown)
     }
 }
+
+    @Test fun `parseFromModelText "hi" -> plain chat (Unknown)`() {
+        val result = AuraAction.parseFromModelText("hi")
+        assertTrue("should be Unknown for plain text", result == AuraAction.Unknown)
+    }
+
+    @Test fun `parseFromModelText "call me Tony" -> plain chat (Unknown)`() {
+        val result = AuraAction.parseFromModelText("call me Tony")
+        assertTrue("should be Unknown for prose", result == AuraAction.Unknown)
+    }
+
+    @Test fun `parseFromModelText "who am I" -> plain chat (Unknown)`() {
+        val result = AuraAction.parseFromModelText("who am I")
+        assertTrue("should be Unknown for prose", result == AuraAction.Unknown)
+    }
+
+    @Test fun `parseFromModelText "open YouTube" -> open_app`() {
+        val result = AuraAction.parseFromModelText("{"action":"open_app","args":{"target":"YouTube"}}")
+        assertTrue("should be OpenApp", result is AuraAction.OpenApp)
+        assertEquals("YouTube", (result as AuraAction.OpenApp).target)
+    }
+
+    @Test fun `parseFromModelText "call Alisha" -> call`() {
+        val result = AuraAction.parseFromModelText("{"action":"call","args":{"phone":"+123****7890"}}")
+        assertTrue("should be Call", result is AuraAction.Call)
+        assertEquals("+123****7890", (result as AuraAction.Call).phoneNumber)
+    }
+
+    @Test fun `parseFromModelText "text Alisha hello" -> send_sms`() {
+        val result = AuraAction.parseFromModelText("{"action":"send_sms","args":{"phone":"+123****7890","message":"hello"}}")
+        assertTrue("should be SendSms", result is AuraAction.SendSms)
+        assertEquals("+123****7890", (result as AuraAction.SendSms).phoneNumber)
+    }
+
+    @Test fun `parseFromModelText "say Hi" -> say`() {
+        val result = AuraAction.parseFromModelText("{"action":"say","args":{"text":"Hi"}}")
+        assertTrue("should be Say", result is AuraAction.Say)
+        assertEquals("Hi", (result as AuraAction.Say).text)
+    }
