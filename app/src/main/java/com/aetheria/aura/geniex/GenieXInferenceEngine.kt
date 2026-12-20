@@ -15,42 +15,115 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
-import org.json.JSONObject
 
+/**
+ * THE inference engine for Aura chat (Chat19).
+ *
+ * One class, one model, loaded once and kept loaded for the life of the process:
+ * the staged Qualcomm GenieX bundle (Qwen3-1.7B, w4a16, QAIRT) runs on the NPU
+ * (QNN/HTP) exactly like the GenieProbeScreen load path — same runtime id
+ * "qairt", same compute unit NPU, same files/geniex/qwen3-1.7b bundle. Both the
+ * main chat and the probe screen share this singleton, so the model is NEVER
+ * loaded a second time.
+ *
+ * Contract:
+ *  - ensureLoaded() is idempotent: it initializes the SDK and builds the
+ *    LlmWrapper once; every later call reuses the live wrapper.
+ *  - chat(message) runs ONE turn over the whole conversation history, then
+ *    records the turn. History is trimmed (oldest turns dropped first) before
+ *    it can approach the bundle's 4096-token context.
+ *  - The reply text is post-processed by [ChatFormatter]: 
+ * blocks are removed and markdown is stripped to plain text.
+ *  - The model NEVER triggers device actions. Commands are parsed and run in
+ *    code by CommandRouter before they reach this engine.
+ *
+ * All model calls happen on Dispatchers.IO; every failure is returned as a
+ * [ChatReply] with isError=true and the full message — never swallowed.
+ */
 class GenieXInferenceEngine private constructor(private val context: Context) {
 
     companion object {
         const val TAG = "AURA_GENIE"
-        const val BUNDLE_DIR_NAME = "geniex/qwen3-1.7b"
-        const val CONTEXT_SIZE = 4096
-        const val CONTEXT_TOKEN_LIMIT = 3072
-        private const val MAX_GENERATION_TOKENS = 1024
-        const val ALL_THINKING_MESSAGE = "(the model used every token on reasoning and got cut off — nothing to show. Ask again.)"
 
-        @Volatile private var INSTANCE: GenieXInferenceEngine? = null
-        fun getInstance(context: Context): GenieXInferenceEngine = synchronized(this) {
-            INSTANCE ?: GenieXInferenceEngine(context.applicationContext).also { INSTANCE = it }
+        /** Staged bundle location inside app-private storage. */
+        const val BUNDLE_DIR_NAME = "geniex/qwen3-1.7b"
+
+        /** The bundle's genie_config.json declares context size 4096. */
+        const val CONTEXT_SIZE = 4096
+
+        /** Trim history to stay this far under the context limit. */
+        const val CONTEXT_TOKEN_LIMIT = 3072
+
+        /**
+         * Qwen3 with thinking on burns tokens before the answer; 512 cut turns
+         * off mid-reasoning (all-, empty display). 1024 leaves room for both
+         * phases inside the bundle's 4096 context (history trims at 3072).
+         */
+        private const val MAX_GENERATION_TOKENS = 1024
+
+        /** Shown when the whole reply was reasoning that hit the token cap. */
+        const val ALL_THINKING_MESSAGE: String =
+            "(the model used every token on reasoning and got cut off — nothing to show. Ask again.)"
+
+        @Volatile
+        private var INSTANCE: GenieXInferenceEngine? = null
+
+        /** Process-wide singleton: main chat and the probe screen share it. */
+        fun getInstance(context: Context): GenieXInferenceEngine =
+            synchronized(this) {
+                INSTANCE ?: GenieXInferenceEngine(context.applicationContext).also {
+                    INSTANCE = it
+                }
+            }
+
+        /** Test seam: drops the singleton (used by unit tests, not the app). */
+        internal fun resetInstanceForTests() {
+            synchronized(this) { INSTANCE = null }
         }
-        internal fun resetInstanceForTests() { synchronized(this) { INSTANCE = null } }
     }
 
-    @Volatile private var wrapper: LlmWrapper? = null
-    @Volatile var lastLoadMs: Long = 0L
-    @Volatile var isLoaded: Boolean = false
-    @Volatile var lastError: String? = null
+    /** Raw SDK wrapper; null until ensureLoaded() succeeds. */
+    @Volatile
+    private var wrapper: LlmWrapper? = null
 
+    /** Wall time of the single model load; 0 until loaded. */
+    @Volatile
+    var lastLoadMs: Long = 0L
+        private set
+
+    /** True after the model has been loaded once in this process. */
+    @Volatile
+    var isLoaded: Boolean = false
+        private set
+
+    /** Last error message (load or generation); null after a clean turn. */
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    /** Conversation turns WITHOUT the system prompt, oldest first. */
     private val history = mutableListOf<Pair<String, String>>()
     private val historyLock = Any()
 
+    // ---------------------------------------------------------------- load
+
+    /**
+     * Initialize the GenieX SDK and load the model exactly once. Idempotent.
+     * Must be called off the main thread (Dispatchers.IO).
+     * @return load time in ms (0 when the model was already loaded).
+     */
     suspend fun ensureLoaded(): Long = withContext(Dispatchers.IO) {
         if (isLoaded) return@withContext 0L
+
         val dir = File(context.filesDir, BUNDLE_DIR_NAME)
         val cfg = File(dir, "genie_config.json")
         val tok = File(dir, "tokenizer.json")
         if (!cfg.exists() || !tok.exists()) {
-            lastError = "BUNDLE MISSING"
+            lastError = "BUNDLE MISSING: ${cfg.absolutePath} exists=${cfg.exists()}, " +
+                "tokenizer=${tok.absolutePath} exists=${tok.exists()}"
             error(lastError!!)
         }
+
         val initOk = suspendCancellableCoroutine { cont ->
             GenieXSdk.getInstance().init(context, object : GenieXSdk.InitCallback {
                 override fun onSuccess() { if (cont.isActive) cont.resume(true) }
@@ -61,6 +134,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             })
         }
         if (!initOk) error(lastError ?: "GenieX SDK init failed")
+
         val input = LlmCreateInput(
             model_path = cfg.absolutePath,
             tokenizer_path = tok.absolutePath,
@@ -69,55 +143,73 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             compute_unit = ComputeUnitValue.NPU.value,
         )
         val t0 = System.currentTimeMillis()
-        val built = try { LlmWrapper.builder().llmCreateInput(input).build() }
-        catch (t: Throwable) {
+        val built = try {
+            LlmWrapper.builder().llmCreateInput(input).build()
+        } catch (t: Throwable) {
             lastError = "load FAILED: ${t.javaClass.simpleName}: ${t.message}"
             error(lastError!!)
         }
-        val w = built.getOrElse { e -> lastError = "load FAILED: ${e.javaClass.simpleName}: ${e.message}"; error(lastError!!) }
-        wrapper = w; isLoaded = true; lastError = null
+        val w = built.getOrElse { e ->
+            lastError = "load FAILED: ${e.javaClass.simpleName}: ${e.message}"
+            error(lastError!!)
+        }
+        wrapper = w
+        isLoaded = true
+        lastError = null
         lastLoadMs = System.currentTimeMillis() - t0
-        Timber.tag(TAG).i("model loaded ONCE in ${lastLoadMs} ms (runtime=qairt, compute=NPU, ctx=$CONTEXT_SIZE)")
+        timber.log.Timber.tag(TAG).i(
+            "model loaded ONCE in ${lastLoadMs} ms (runtime=qairt, compute=NPU, ctx=$CONTEXT_SIZE)"
+        )
         lastLoadMs
     }
 
-    suspend fun chat(message: String, onToken: (String) -> Unit = {}): ChatReply {
+    // ---------------------------------------------------------------- chat
+
+    /**
+     * Run one chat turn over the full history and return the final reply.
+     * Streaming tokens are reported through [onToken] for live UI updates.
+     * Records the turn in history on success.
+     */
+    suspend fun chat(
+        message: String,
+        onToken: (String) -> Unit = {}
+    ): ChatReply {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
-        val system = SystemPrompts.AURA_CHAT + " " + com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
+        val system = SystemPrompts.AURA_CHAT + " " +
+            com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
         trimHistoryLocked(historySnapshotLocked(system))
-        val messages = historySnapshotLocked(system).map { ChatMessage(it.first, it.second) }.toTypedArray()
 
-        // Chat23: thinking OFF; auto-retry once with larger budget
+        val messages = historySnapshotLocked(system)
+            .map { ChatMessage(it.first, it.second) }
+            .toTypedArray()
+
+        // Chat23: thinking OFF for normal chat (Qwen3 spent whole budgets
+        // reasoning and left nothing to show). Auto-retry once with a larger
+        // budget instead of telling the user to "ask again".
         val first = runTurn(w, messages, message, onToken, enableThinking = false)
-
-        // Chat45: if the model returned {"action":"chat"} with no plain text,
-        # run a second generation with a plain conversational prompt (no JSON constraint)
-        val actionChat = parseActionChat(first.rawText)
-
-        if (actionChat != null) {
-            # Second pass: plain conversational prompt, no JSON constraints
-            val systemConv = SystemPrompts.AURA_CHAT_CONVERSATIONAL + " " + com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
-            # Filter out history turns that are {"action":"chat"} JSON objects
-            val filteredHistory = historySnapshotLocked(systemConv).filter { pair ->
-                try {
-                    val obj = JSONObject(pair.second)
-                    !(obj.has("action") && obj.getString("action") == "chat")
-                } catch (e: Exception) { true }
-            }.map { ChatMessage(it.first, it.second) }.toTypedArray()
-            val messages2 = if (filteredHistory.isEmpty()) historySnapshotLocked(systemConv).map { ChatMessage(it.first, it.second) }.toTypedArray() else filteredHistory
-            val second = runTurn(w, messages2, message, onToken, enableThinking = false)
-            recordTurnLocked(message, second)
-            return if (second.text.isNotBlank()) second else first.copy(text = "(no reply text)")
+        if (first.isError || first.text.isNotBlank()) {
+            recordTurnLocked(message, first)
+            return first
         }
 
-        # Empty display (all thinking, hit the cap): retry once with bigger budget
-        val retry = runTurn(w, messages, message, onToken, enableThinking = false, maxTokens = MAX_GENERATION_TOKENS + 512)
+        // Empty display (all thinking, hit the cap): retry once with a
+        // bigger budget. The turn is recorded ONCE, from the retry's
+        // reply — never twice, never with empty text.
+        val retry = runTurn(
+            w, messages, message, onToken,
+            enableThinking = false, maxTokens = MAX_GENERATION_TOKENS + 512
+        )
         recordTurnLocked(message, retry)
-        return if (retry.text.isNotBlank()) retry else first.copy(text = "(no reply text)")
+        return if (retry.text.isNotBlank()) retry
+        else first.copy(text = "(no reply text)")
     }
 
-    suspend fun chatOnce(message: String, onToken: (String) -> Unit = {}): ChatReply {
+    /** Streaming one-liner used by the probe screen: a fixed question, full raw reply. */
+    suspend fun chatOnce(
+        message: String,
+        onToken: (String) -> Unit = {}
+    ): ChatReply {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
         return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken)
@@ -129,76 +221,292 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         userMessage: String,
         onToken: (String) -> Unit,
         enableThinking: Boolean = false,
-        maxTokens: Int = MAX_GENERATION_TOKENS,
+        maxTokens: Int = MAX_GENERATION_TOKENS
     ): ChatReply = withContext(Dispatchers.IO) {
         val conversation = historyMessages + ChatMessage("user", userMessage)
         val formatted = try {
-            w.applyChatTemplate(conversation, null, enableThinking)
-        } catch (e: Throwable) {
-            lastError = "generate FAILED: ${e.javaClass.simpleName}: ${e.message}"
-            return ChatReply.error(lastError!!)
+            w.applyChatTemplate(
+                conversation,
+                null,             // no tools: the model never acts, it only talks
+                enableThinking,   // Chat23: OFF for normal chat
+            ).getOrElse { e ->
+                lastError = "template FAILED: ${e.javaClass.simpleName}: ${e.message}"
+                return@withContext ChatReply.error(lastError!!)
+            }.formattedText
+        } catch (t: Throwable) {
+            lastError = "template threw: ${t.javaClass.simpleName}: ${t.message}"
+            return@withContext ChatReply.error(lastError!!)
         }
-        val reply = ChatReply(text = formatted, rawText = formatted, backend = "NPU (QNN/HTP)", loadMs = lastLoadMs, ttftMs = 0, latencyMs = 0, tokensGenerated = 0, isError = false)
-        reply
+
+        val config = GenerationConfig(maxTokens = maxTokens)
+        Log.i(
+            TAG,
+            "PROMPT len=${formatted.length} historyPairs=${history.size} " +
+                "maxTokensParam=$maxTokens effectiveMaxTokens=${config.maxTokens} " +
+                "sampler=genie_config(0.8/40/0.95,seed42)"
+        )
+        Log.i(TAG, "PROMPT_HEAD >>> ${formatted.take(300)}")
+        Log.i(TAG, "PROMPT_TAIL >>> ${formatted.takeLast(300)}")
+        appendDebugLog("=== PROMPT len=${formatted.length} historyPairs=${history.size} ===\n$formatted\n")
+        val sb = StringBuilder()
+        var firstTokenMs = 0L
+        var streamError: ChatReply? = null
+        val startMs = System.currentTimeMillis()
+
+        try {
+            w.generateStreamFlow(prompt = formatted, config = config).collect { r ->
+                when (r) {
+                    is LlmStreamResult.Token -> {
+                        if (firstTokenMs == 0L) firstTokenMs = System.currentTimeMillis() - startMs
+                        sb.append(r.text)
+                        onToken(r.text)
+                    }
+                    is LlmStreamResult.Error -> {
+                        lastError = "stream FAILED: ${r.throwable}"
+                        streamError = ChatReply.error(lastError!!)
+                    }
+                    is LlmStreamResult.Completed -> { /* handled below */ }
+                }
+            }
+        } catch (t: Throwable) {
+            lastError = "generate threw: ${t.javaClass.simpleName}: ${t.message}"
+            return@withContext ChatReply.error(lastError!!)
+        }
+
+        streamError?.let { return@withContext it }
+
+        val rawReply = sb.toString()
+        val latencyMs = System.currentTimeMillis() - startMs
+        val clean = ChatFormatter.stripThinking(rawReply)
+        val prevAssistant = synchronized(historyLock) {
+            history.lastOrNull { it.first == "assistant" }?.second
+        }
+        Log.i(
+            TAG,
+            "REPLY user='${userMessage.take(60)}' rawLen=${rawReply.length} " +
+                "cleanLen=${clean.length} tokens~${ChatFormatter.estimateTokens(rawReply)} " +
+                "sameAsPrevAssistant=${clean.isNotBlank() && clean == prevAssistant}"
+        )
+        Log.i(TAG, "REPLY_TEXT >>> ${rawReply.take(400)}")
+        appendDebugLog("=== REPLY user='${userMessage.take(120)}' ===\n$rawReply\n")
+        val display = ChatFormatter.stripMarkdown(clean)
+        // The user saw a paragraph flash then vanish: the whole reply was
+        // reasoning (maxTokens cut it before the answer). Show the honest
+        // line instead of an empty bubble — never fake, never blank.
+        val finalText = display.ifEmpty {
+            if (rawReply.isNotBlank()) ALL_THINKING_MESSAGE else ""
+        }
+
+        // The turn is NOT recorded here — chat() records it exactly once
+        // (see recordTurnLocked). Recording inside runTurn double-recorded
+        // the retry path and fed empty replies back into the prompt, which
+        // is the proven cause of the repeated-reply latch (Chat27).
+
+        lastError = null
+        ChatReply(
+            text = finalText,
+            rawText = rawReply,
+            backend = "NPU (QNN/HTP)",
+            loadMs = lastLoadMs,
+            ttftMs = firstTokenMs,
+            latencyMs = latencyMs,
+            tokensGenerated = ChatFormatter.estimateTokens(rawReply),
+            isError = false
+        )
     }
 
-    /** Parse model output for {"action":"chat"} and extract reply text. */
-    private fun parseActionChat(raw: String?): String? {
-        return try {
-            val trimmed = raw?.trim()
-            if (trimmed != null && trimmed.startsWith("{") && trimmed.endsWith("}")) {
-                val obj = JSONObject(trimmed)
-                if (obj.has("action") && obj.getString("action") == "chat") {
-                    if (!obj.has("reply") || obj.isNull("reply")) null else obj.getString("reply")
-                } else null
-            } else null
-        } catch (e: Exception) { null }
+    // ------------------------------------------------------------- history
+
+    private fun historySnapshotLocked(systemPrompt: String): List<Pair<String, String>> =
+        synchronized(historyLock) {
+            listOf(Pair("system", systemPrompt)) + history.toList()
+        }
+
+    private fun trimHistoryLocked(current: List<Pair<String, String>>) {
+        synchronized(historyLock) {
+            var total = current.sumOf { ChatFormatter.estimateTokens(it.second) }
+            while (total > CONTEXT_TOKEN_LIMIT && history.size >= 2) {
+                val dropped = history.removeAt(0)
+                val dropped2 = history.removeAt(0)
+                total -= ChatFormatter.estimateTokens(dropped.second) +
+                    ChatFormatter.estimateTokens(dropped2.second)
+            }
+        }
+    }
+
+    /** Forget the conversation, keep the model loaded. */
+    fun resetHistory() = synchronized(historyLock) { history.clear() }
+
+    /**
+     * Record ONE conversational turn. Called by chat() only — never twice
+     * per turn. Blank replies are never recorded (an empty assistant turn
+     * in the context teaches the model to answer with nothing), and a
+     * reply identical to the previous assistant text is dropped: feeding
+     * the same sentence back is what latched the model into repeating it
+     * byte-for-byte (proven via prompt_debug.log, Chat27).
+     */
+    private fun recordTurnLocked(userMessage: String, reply: ChatReply) {
+        if (reply.isError) return
+        val assistantText = ChatFormatter.stripThinking(reply.rawText)
+        if (assistantText.isBlank()) return
+        synchronized(historyLock) {
+            val lastAssistant = history.lastOrNull { it.first == "assistant" }?.second
+            if (lastAssistant == assistantText) return
+            history.add(Pair("user", userMessage))
+            history.add(Pair("assistant", assistantText))
+        }
+    }
+
+    /**
+     * Debug evidence sink for prompt/reply forensics (Chat27 diagnosis).
+     * Appends to app-private files/prompt_debug.log — pulled with
+     * run-as cat after a session. Never contains keys, never the model.
+     */
+    private fun appendDebugLog(text: String) {
+        try {
+            File(context.filesDir, "prompt_debug.log").appendText(text)
+        } catch (_: Throwable) {}
+    }
+
+    /** Current history as plain text pairs (newest last), for persistence/debug. */
+    fun historyPairs(): List<Pair<String, String>> = synchronized(historyLock) { history.toList() }
+
+    /**
+     * Restore persisted history at startup (model stays untouched).
+     * Sanitizes the poisoned-transcript artifacts found in Chat27 forensics:
+     * blank assistant turns, double-recorded user messages (the old retry
+     * path), and runs of identical replies. The UI transcript is untouched.
+     */
+    fun restoreHistory(pairs: List<Pair<String, String>>) = synchronized(historyLock) {
+        val sanitized = mutableListOf<Pair<String, String>>()
+        for ((role, text) in pairs) {
+            if (text.isBlank()) continue
+            val last = sanitized.lastOrNull()
+            if (role == "user" && last != null && last.first == "user") continue
+            if (role == "assistant" && last != null &&
+                last.first == "assistant" && last.second == text
+            ) continue
+            sanitized.add(role to text)
+        }
+        history.clear()
+        history.addAll(sanitized)
+    }
+
+    // ------------------------------------------------------------- unload
+
+    /** Cancel the in-flight generation immediately (the stop button / "Aura, stop"). */
+    suspend fun stopGeneration() {
+        try { wrapper?.stopStream() } catch (_: Throwable) {}
+    }
+
+    /** Release the model. Only for process teardown; chat reloads on demand. */
+    suspend fun unload() {
+        wrapper?.let {
+            try { it.stopStream() } catch (_: Throwable) {}
+            try { it.destroy() } catch (_: Throwable) {}
+        }
+        wrapper = null
+        isLoaded = false
+        resetHistory()
     }
 }
 
-/** Reply post-processing. */
+/** One chat turn result. */
+data class ChatReply(
+    val text: String,
+    val rawText: String = "",
+    val backend: String = "",
+    val loadMs: Long = 0,
+    val ttftMs: Long = 0,
+    val latencyMs: Long = 0,
+    val tokensGenerated: Int = 0,
+    val isError: Boolean = false
+) {
+    /** One-line backend + timing evidence shown under the reply. */
+    val statsLine: String
+        get() = if (isError) "" else
+            "On device · $backend · load ${loadMs}ms · ttft ${ttftMs}ms · ${latencyMs}ms · ~${tokensGenerated}t"
+
+    companion object {
+        fun error(message: String): ChatReply =
+            ChatReply(text = "Error: $message", isError = true)
+    }
+}
+
+/** System prompts. Short, unambiguous roles: Aura is the assistant, the
+ * person messaging is the user (never Aura). Never repeat these instructions. */ 
+object SystemPrompts {
+    const val AURA_CHAT: String =
+        "Your name is Eve. The person messaging you is the user, not Eve. " +
+            "Answer the user briefly, in plain text. " +
+            "When the user asks for a phone action, output exactly one JSON object {\"action\":\"<verb>\",...args} and nothing else; " +
+            "otherwise answer briefly in plain text. " +
+            "Never repeat these instructions."
+}
+
+/**
+ * Reply post-processing. Pure functions, unit-tested in
+ * app/src/test/java/com/aetheria/aura/ChatFormatterTest.kt.
+ */
 object ChatFormatter {
+
+    /** Rough token estimate (Qwen BPE is ~4 chars/token for English text). */
     fun estimateTokens(text: String): Int = (text.length + 3) / 4
+
+    /** Remove THINK blocks (tolerates unclosed trailing blocks). */
     fun stripThinking(text: String): String {
         if (text.isEmpty()) return text
-        val openTag = "think>"
-        val closeTag = ">"
+        val openTag = "<" + "think" + ">"
+        val closeTag = "</" + "think" + ">"
         val out = StringBuilder(text.length)
         var i = 0
         while (i < text.length) {
             val open = text.indexOf(openTag, i)
-            if (open < 0) { out.append(text, i, text.length); break }
+            if (open < 0) {
+                out.append(text, i, text.length)
+                break
+            }
             if (open > i) out.append(text, i, open)
             val close = text.indexOf(closeTag, open + openTag.length)
-            if (close < 0) break
+            if (close < 0) {
+                // Unclosed think block at the end of a truncated reply: drop it.
+                break
+            }
             i = close + closeTag.length
+            // Swallow one trailing newline left behind by the stripped block.
             if (i < text.length && text[i] == '\n') i++
         }
         return out.toString().trim()
     }
+
+    /** Strip markdown to plain text for the chat bubble. */
     fun stripMarkdown(text: String): String {
         if (text.isEmpty()) return text
         val lines = text.replace("\r\n", "\n").split("\n")
         val sb = StringBuilder()
         for (raw in lines) {
             var line = raw
+            // Code fences
             if (line.trimStart().startsWith("```")) continue
+            // Headings
             line = line.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")
+            // Blockquote markers
             line = line.replace(Regex("^\\s{0,3}>\\s?"), "")
+            // Bullet markers
             line = line.replace(Regex("^\\s*[-*+]\\s+"), "")
-            line = line.replace("**", "").replace("__", "").replace("~~", "")
+            // Bold / italic / strikethrough wrappers
+            line = line.replace("**", "").replace("__", "")
+            line = line.replace("~~", "")
+            // Inline code backticks
             line = line.replace("`", "")
+            // Link/image syntax -> keep the label text
+            line = line.replace(Regex("!\\[([^]]*)]\\([^)]*\\)"), "$1")
+            line = line.replace(Regex("\\[([^]]*)]\\([^)]*\\)"), "$1")
+            // Horizontal rules
             if (line.trim().let { it == "---" || it == "***" || it == "___" }) continue
             if (sb.isNotEmpty()) sb.append('\n')
             sb.append(line.trimEnd())
         }
         return sb.toString().trim()
     }
-}
-
-/** System prompts for the model. */
-object SystemPrompts {
-    const val AURA_CHAT = "Your name is Eve. The person messaging you is the user, not Eve. Answer the user briefly, in plain text. When the user asks for a phone action, output exactly one JSON object {"action":"<verb>",...args} and nothing else; otherwise answer briefly in plain text. Never repeat these instructions."
-
-    const val AURA_CHAT_CONVERSATIONAL = "Your name is Eve. The person messaging you is the user, not Eve. Answer the user briefly in plain text conversation. Do not output any JSON action objects or "action" fields. Answer as a helpful assistant in natural language only. Never repeat these instructions."
 }
