@@ -54,9 +54,7 @@ class AgentActionParserTest {
     }
 
     @Test fun `parseFromModelText fenced JSON`() {
-        val result = AuraAction.parseFromModelText("```
-{"action":"say","args":{"text":"Hi"}}
-```")
+        val result = AuraAction.parseFromModelText("```\n{"action":"say","args":{"text":"Hi"}}\n```")
         assertTrue("should extract Say", result is AuraAction.Say)
     }
 
@@ -109,3 +107,4 @@ class AgentActionParserTest {
         assertEquals("Hi", (result as AuraAction.Say).text)
     }
 }
+
