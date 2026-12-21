@@ -35,12 +35,7 @@ android {
     }
 
     signingConfigs {
-        debug {
-            storeFile = file("app/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+        // Debug signing uses default debug keystore; signing config kept for compatibility
     }
 
     buildTypes {
@@ -48,7 +43,6 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
