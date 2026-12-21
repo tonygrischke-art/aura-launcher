@@ -178,7 +178,7 @@ object SafetyLayer {
 
         // Create the notification channel (required for Android O+)
         val channelId = "aura_safety_channel"
-        val channelName = "Aura Safety Layer"
+        val channelName = "Eve Safety Layer"
         val channelDescription = "Safety layer notifications and STOP button"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -362,7 +362,7 @@ object SafetyLayer {
  *      <TextView android:id="@+id/orb_text"
  *          android:layout_width="wrap_content"
  *          android:layout_height="wrap_content"
- *          android:text="Aura"
+ *          android:text="Eve"
  *          android:textColor="#FFFFFF"
  *          android:textSize="12sp"/>
  *      <Button android:id="@+id/orb_stop_button"
@@ -386,7 +386,7 @@ object SafetyLayer {
  *          android:src="@drawable/orb_icon"/>
  *      <TextView android:layout_width="wrap_content"
  *          android:layout_height="wrap_content"
- *          android:text="Aura"
+ *          android:text="Eve"
  *          android:textColor="#FFFFFF"/>
  *      <Button android:id="@+id/notification_stop_button"
  *          android:layout_width="wrap_content"

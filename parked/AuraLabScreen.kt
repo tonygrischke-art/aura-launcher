@@ -58,7 +58,7 @@ fun AuraLabScreen(
     ) {
         // Header
         Text(
-            text = "Aura Lab — Self-Test",
+            text = "Eve Lab — Self-Test",
             style = androidx.compose.material3.typography.h2,
             modifier = Modifier.padding(bottom = 8.dp)
         )

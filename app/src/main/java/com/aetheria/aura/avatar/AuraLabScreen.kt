@@ -31,7 +31,7 @@ fun AuraLabScreen(
             "AuraAccessibilityService is running and reachable"),
         LabTestInfo("Screen Dump", { AuraAccessibilityService.instance?.dumpScreen() != null },
             "dumpScreen() returns non-null JSON"),
-        LabTestInfo("Click by text", { AuraAccessibilityService.instance?.click("text:Aura") == true },
+        LabTestInfo("Click by text", { AuraAccessibilityService.instance?.click("text:Eve") == true },
             "Can perform click on accessible nodes"),
         LabTestInfo("Scroll Operation", { AuraAccessibilityService.instance?.let { s -> s.scroll("down"); true } == true },
             "Can scroll the screen"),
@@ -48,7 +48,7 @@ fun AuraLabScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Aura Lab — Self-Test",
+            text = "Eve Lab — Self-Test",
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(bottom = 8.dp)
         )
