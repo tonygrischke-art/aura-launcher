@@ -34,10 +34,7 @@ android {
         }
     }
 
-    signingConfigs {
-        // Debug signing uses default debug keystore; signing config kept for compatibility
-    }
-
+    // signingConfigs removed - debug APK auto-signs with default debug keystore
     buildTypes {
         debug {
             isDebuggable = true
