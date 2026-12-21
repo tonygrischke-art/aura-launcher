@@ -25,12 +25,21 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.1.0-eve-Chat48"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat48\"")
+        versionCode = 49
+        versionName = "0.1.0-eve-Chat49"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat49\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        debug {
+            storeFile = file("app/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
@@ -39,6 +48,7 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
