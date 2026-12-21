@@ -34,7 +34,15 @@ android {
         }
     }
 
-    // signingConfigs removed - debug APK auto-signs with default debug keystore
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("app/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
             isDebuggable = true
