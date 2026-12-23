@@ -50,6 +50,23 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         const val BUNDLE_DIR_NAME = "geniex/qwen3-vl-4b-instruct-geniex_qairt"
 
         /** The bundle's genie_config.json declares context size 4096. */
+
+        /** Process-wide singleton: main chat and the probe screen share it. */
+        @Volatile
+        private var INSTANCE: GenieXInferenceEngine? = null
+
+        /** Process-wide singleton: main chat and the probe screen share it. */
+        fun getInstance(context: Context): GenieXInferenceEngine =
+            synchronized(this) {
+                INSTANCE ?: GenieXInferenceEngine(context.applicationContext).also {
+                    INSTANCE = it
+                }
+            }
+
+        /** Test seam: drops the singleton (used by unit tests, not the app). */
+        internal fun resetInstanceForTests() {
+            synchronized(this) { INSTANCE = null }
+        }
         const val CONTEXT_SIZE = 4096
 
         /** Trim history to stay this far under the context limit. */
