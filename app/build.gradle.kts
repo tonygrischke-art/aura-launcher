@@ -25,8 +25,8 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.1.0-eve-Chat49"
+        versionCode = 52
+        versionName = "0.1.0-eve-Chat52"
         buildConfigField("String", "CHAT_LABEL", "\"Chat49\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -36,7 +36,7 @@ android {
 
     signingConfigs {
         getByName("debug") {
-            storeFile = file("app/debug.keystore")
+            storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
