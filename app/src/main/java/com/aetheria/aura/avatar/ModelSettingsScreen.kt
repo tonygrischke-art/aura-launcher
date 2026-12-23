@@ -11,8 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.aetheria.aura.AuraPrefs
 import com.aetheria.aura.models.ModelManager
 import com.aetheria.aura.models.ModelTier
 
@@ -29,9 +27,6 @@ fun ModelSettingsScreen(
     onUnload: () -> Unit
 ) {
     var selectedTier by remember { mutableStateOf(modelManager.getPreferredTier()) }
-    var apiKey by remember { mutableStateOf(AuraPrefs.nimApiKey) }
-    var model by remember { mutableStateOf(AuraPrefs.nimModel) }
-
     val activeModel = modelManager.getActiveModel()
     var importDialogVisible by remember { mutableStateOf(false) }
 
@@ -107,27 +102,6 @@ fun ModelSettingsScreen(
             accent = AuraAmber,
             isSelected = selectedTier == ModelTier.VISION
         ) { onTierSelected(ModelTier.VISION) }
-
-        // NVIDIA NIM settings
-        OutlinedTextField(
-            value = apiKey,
-            modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            onValueChange = { apiKey = it },
-            label = { Text("NVIDIA API key") }
-        )
-        OutlinedTextField(
-            value = model,
-            modifier = Modifier.fillMaxWidth(),
-            onValueChange = { model = it },
-            label = { Text("NIM model") }
-        )
-        Button(onClick = {
-            AuraPrefs.nimApiKey = apiKey
-            AuraPrefs.nimModel = model
-        }) {
-            Text(text = "Save")
-        }
 
         Button(onClick = {
             importDialogVisible = true

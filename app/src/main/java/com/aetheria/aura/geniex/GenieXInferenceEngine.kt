@@ -23,7 +23,7 @@ import org.json.JSONObject
  * One class, one model, loaded once and kept loaded for the life of the process:
  * the staged Qualcomm GenieX bundle (Qwen3-1.7B, w4a16, QAIRT) runs on the NPU
  * (QNN/HTP) exactly like the GenieProbeScreen load path — same runtime id
- * "qairt", same compute unit NPU, same files/geniex/qwen3-1.7b bundle. Both the
+ /** Staged GenieX Qwen3-VL-4B QAIRT bundle on GenieX NPU. Both the
  * main chat and the probe screen share this singleton, so the model is NEVER
  * loaded a second time.
  *
@@ -47,7 +47,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         const val TAG = "AURA_GENIE"
 
         /** Staged bundle location inside app-private storage. */
-        const val BUNDLE_DIR_NAME = "geniex/qwen3-1.7b"
+        const val BUNDLE_DIR_NAME = "geniex/qwen3-vl-4b-instruct-geniex_qairt"
 
         /** The bundle's genie_config.json declares context size 4096. */
         const val CONTEXT_SIZE = 4096

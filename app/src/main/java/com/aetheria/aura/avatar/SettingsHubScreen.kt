@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,17 +27,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
 
-/**
- * Settings hub. Today: NVIDIA NIM (cloud, opt-in) and the GenieX probe
- * (local NPU engine test). Later: memory, web search key, autonomy level,
- * voice — same entry pattern.
- */
+/** Settings hub. Today: the GenieX probe (local NPU engine test) and model settings. Later: memory, web search key, autonomy level, voice — same entry pattern. */
 @Composable
 fun SettingsHubScreen(onBack: () -> Unit) {
     var page by remember { mutableStateOf("hub") }
 
     when (page) {
-        "nim" -> NvidiaSettingsScreen(onBack = { page = "hub" })
         "genie" -> GenieProbeScreen(onBack = { page = "hub" })
         else -> Column(
             Modifier
@@ -73,10 +67,6 @@ fun SettingsHubScreen(onBack: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(8.dp))
-            SettingRow(
-                title = "Cloud (NVIDIA NIM)",
-                subtitle = "API key + model · opt-in, off by default"
-            ) { page = "nim" }
             SettingRow(
                 title = "Genie Probe (Qwen3-1.7B · NPU)",
                 subtitle = "Load the staged QAIRT bundle and ask it one question"
