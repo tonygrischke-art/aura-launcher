@@ -23,7 +23,7 @@ import org.json.JSONObject
  * One class, one model, loaded once and kept loaded for the life of the process:
  * the staged Qualcomm GenieX bundle (Qwen3-1.7B, w4a16, QAIRT) runs on the NPU
  * (QNN/HTP) exactly like the GenieProbeScreen load path — same runtime id
- /** Staged GenieX Qwen3-VL-4B QAIRT bundle on GenieX NPU. Both the
+ /...** Staged GenieX Qwen3-VL-4B QAIRT bundle on GenieX NPU. Both the
  * main chat and the probe screen share this singleton, so the model is NEVER
  * loaded a second time.
  *
