@@ -25,8 +25,8 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 55
-        versionName = "0.1.0-eve-Chat55"
+        versionCode = 56
+        versionName = "0.1.0-eve-Chat56"
         buildConfigField("String", "CHAT_LABEL", "\"Chat49\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
