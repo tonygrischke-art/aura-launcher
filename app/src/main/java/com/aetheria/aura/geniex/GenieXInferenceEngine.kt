@@ -547,8 +547,8 @@ object ChatFormatter {
             // Inline code backticks
             line = line.replace("`", "")
             // Link/image syntax -> keep the label text
-            line = line.replace(Regex("!\\[([^]]*)]\\([^)]*\\)"), "$1")
-            line = line.replace(Regex("\\[([^]]*)]\\([^)]*\\)"), "$1")
+line = line.replace(Regex("!\[([^\]]*)\]\([^\]*)\"), "$1")
+line = line.replace(Regex("\[([^\]]*)\]\([^\]*)\"), "$1")
             // Horizontal rules
             if (line.trim().let { it == "---" || it == "***" || it == "___" }) continue
             if (sb.isNotEmpty()) sb.append('\n')
