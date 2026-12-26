@@ -87,15 +87,6 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         private var INSTANCE: GenieXInferenceEngine? = null
 
         /** Process-wide singleton: main chat and the probe screen share it. */
-        fun getInstance(context: Context): GenieXInferenceEngine =
-            synchronized(this) {
-                INSTANCE ?: GenieXInferenceEngine(context.applicationContext).also {
-                    INSTANCE = it
-                }
-            }
-
-        /** Test seam: drops the singleton (used by unit tests, not the app). */
-        internal fun resetInstanceForTests() {
             synchronized(this) { INSTANCE = null }
         }
     }
