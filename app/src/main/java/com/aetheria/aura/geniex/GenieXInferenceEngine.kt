@@ -83,12 +83,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         const val ALL_THINKING_MESSAGE: String =
             "(the model used every token on reasoning and got cut off — nothing to show. Ask again.)"
 
-        @Volatile
-        private var INSTANCE: GenieXInferenceEngine? = null
 
-        /** Process-wide singleton: main chat and the probe screen share it. */
-            synchronized(this) { INSTANCE = null }
-        }
     }
 
     /** Raw SDK wrapper; null until ensureLoaded() succeeds. */
@@ -517,7 +512,7 @@ object ChatFormatter {
         return out.toString().trim()
     }
 
-    /** Strip markdown to plain text for the chat bubble. */
+        /** Strip markdown to plain text for the chat bubble. */
     fun stripMarkdown(text: String): String {
         if (text.isEmpty()) return text
         val lines = text.replace("\r\n", "\n").split("\n")
@@ -527,24 +522,23 @@ object ChatFormatter {
             // Code fences
             if (line.trimStart().startsWith("```")) continue
             // Headings
-            line = line.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")
+            line = line.replace(Regex("^\s{0,3}#{1,6}\s+"), "")
             // Blockquote markers
-            line = line.replace(Regex("^\\s{0,3}>\\s?"), "")
+            line = line.replace(Regex("^\s{0,3}>\s?"), "")
             // Bullet markers
-            line = line.replace(Regex("^\\s*[-*+]\\s+"), "")
+            line = line.replace(Regex("^\s*[-*+]\s+"), "")
             // Bold / italic / strikethrough wrappers
-            line = line.replace("**", "").replace("__", "")
-            line = line.replace("~~", "")
-            // Inline code backticks
-            line = line.replace("`", "")
+            line = line.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
             // Link/image syntax -> keep the label text
-line = line.replace(Regex("!\[([^\]]*)\]\([^\]*)\"), "$1")
-line = line.replace(Regex("\[([^\]]*)\]\([^\]*)\"), "$1")
+            line = line.replace(Regex("\[([^\]]*)\]\([^\]*)\"), "$1")
             // Horizontal rules
-            if (line.trim().let { it == "---" || it == "***" || it == "___" }) continue
-            if (sb.isNotEmpty()) sb.append('\n')
+            if (line.trim() == "-") continue
+            else if (line.trim() == "*") continue
+            else if (line.trim() == "_") continue
+            if (sb.isNotEmpty()) {
+                sb.append("\n")
+            }
             sb.append(line.trimEnd())
         }
         return sb.toString().trim()
     }
-}
