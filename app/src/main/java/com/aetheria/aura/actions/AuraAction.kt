@@ -10,6 +10,8 @@ sealed class AuraAction {
     data class Call(val phoneNumber: String) : AuraAction()
     data class SendSms(val phoneNumber: String, val message: String?) : AuraAction()
     data class Say(val text: String) : AuraAction()
+    data class DumpScreen(val format: String = "json") : AuraAction()
+    data class Tap(val label: String) : AuraAction()
     object Unknown : AuraAction()
 
     companion object {
@@ -32,6 +34,8 @@ sealed class AuraAction {
                         )
                     }
                     "say" -> args?.optString("text")?.takeIf { it.isNotBlank() }?.let { Say(it) } ?: Unknown
+                    "read_screen" -> DumpScreen()
+                    "tap" -> args?.optString("label")?.takeIf { it.isNotBlank() }?.let { Tap(it) } ?: Unknown
                     else -> Unknown
                 }
             } catch (e: Exception) {

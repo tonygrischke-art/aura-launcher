@@ -1,12 +1,15 @@
 package com.aetheria.aura.actions
 
 import com.aetheria.aura.actions.AuraAction
-
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import android.accessibilityservice.GestureDescription
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 
@@ -18,6 +21,8 @@ sealed class ActionResult {
 
 object ActionExecutor {
 
+    private const val TAG = "AURA_TAP"
+
     fun execute(ctx: Context, action: AuraAction, pm: PackageManager? = null): ActionResult {
         val pkgMgr = pm ?: ctx.packageManager
         return try {
@@ -27,6 +32,8 @@ object ActionExecutor {
                 is AuraAction.Call -> call(ctx, action.phoneNumber)
                 is AuraAction.SendSms -> sms(ctx, action.phoneNumber, action.message)
                 is AuraAction.Say -> say(ctx, action.text)
+                is AuraAction.DumpScreen -> dumpScreen(ctx)
+                is AuraAction.Tap -> semanticTap(ctx, action.label)
                 AuraAction.Unknown ->
                     ActionResult.Error("No on-device model is running yet, so I can't interpret that command")
             }
@@ -90,5 +97,81 @@ object ActionExecutor {
         if (text.isBlank()) return ActionResult.Error("Empty text to speak")
         Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
         return ActionResult.Success("Said: ${text.take(50)}")
+    }
+
+    /** Return the current screen contents as a JSON array dump. */
+    private fun dumpScreen(ctx: Context): ActionResult {
+        val svc = com.aetheria.aura.accessibility.AuraAccessibilityService.instance
+        if (svc == null) {
+            Log.w(TAG, "Accessibility service not running")
+            return ActionResult.Error("AURA accessibility service not running; enable it in Settings")
+        }
+        val dump = svc.dumpScreen()
+        return if (dump != null) {
+            Log.i(TAG, "Screen dump: ${dump.take(500)}")
+            ActionResult.Success("Screen dump: $dump")
+        } else {
+            Log.e(TAG, "Screen dump failed")
+            ActionResult.Error("Unable to dump screen")
+        }
+    }
+
+    /** Find and click a node by label; fall back to gesture tap at bounds center. */
+    private fun semanticTap(ctx: Context, label: String): ActionResult {
+        val svc = com.aetheria.aura.accessibility.AuraAccessibilityService.instance
+        if (svc == null) {
+            Log.w(TAG, "Accessibility service not running")
+            return ActionResult.Error("AURA accessibility service not running; enable it in Settings")
+        }
+
+        // Try to find the node
+        val node = svc.findNodeByText(label)
+        if (node == null) {
+            Log.w(TAG, "Label '$label' not found")
+            return ActionResult.Error("Label '$label' not found on screen")
+        }
+
+        // Get the node's bounds
+        val bounds = Rect().apply { node.getBoundsInScreen(this) }
+        if (bounds.isEmpty) {
+            Log.w(TAG, "Node has no bounds, trying click directly")
+            val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            return if (clicked) {
+                Log.i(TAG, "Clicked node '$label' directly")
+                ActionResult.Success("Tapped: $label")
+            } else {
+                Log.e(TAG, "Failed to click node '$label' directly")
+                ActionResult.Error("Failed to tap '$label'")
+            }
+        }
+
+        // Try clicking the node directly first
+        val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) {
+            Log.i(TAG, "Clicked node '$label' at bounds ${bounds.width()}x${bounds.height()}")
+            return ActionResult.Success("Tapped: $label")
+        }
+
+        // Fall back to center-tap via gesture
+        val centerX = bounds.centerX()
+        val centerY = bounds.centerY()
+        Log.i(TAG, "Falling back to gesture tap at ($centerX, $centerY) for '$label'")
+        val path = android.graphics.Path().apply {
+            moveTo(centerX.toFloat(), centerY.toFloat())
+        }
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
+            path, 0, 50
+        )
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(stroke)
+            .build()
+        val dispatched = svc.dispatchGesture(gesture, null, null)
+        return if (dispatched) {
+            Log.i(TAG, "Gesture tap dispatched at ($centerX, $centerY) for '$label'")
+            ActionResult.Success("Tapped: $label via gesture")
+        } else {
+            Log.e(TAG, "Gesture tap failed at ($centerX, $centerY) for '$label'")
+            ActionResult.Error("Failed to tap '$label'")
+        }
     }
 }
