@@ -346,6 +346,12 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
                 "cleanLen=${clean.length} tokens~${ChatFormatter.estimateTokens(rawReply)} " +
                 "sameAsPrevAssistant=${clean.isNotBlank() && clean == prevAssistant}"
         )
+        val tokensPerSec = if (latencyMs > 0) (ChatFormatter.estimateTokens(rawReply).toDouble() / latencyMs * 1000.0) else 0.0
+        Log.i(
+            TAG,
+            "SPEED load=${lastLoadMs}ms ttft=${firstTokenMs}ms latency=${latencyMs}ms " +
+                "tokens=${ChatFormatter.estimateTokens(rawReply)} tok/s=${String.format("%.1f", tokensPerSec)} backend=NPU(QNN/HTP)"
+        )
         Log.i(TAG, "REPLY_TEXT >>> ${rawReply.take(400)}")
         appendDebugLog("=== REPLY user='${userMessage.take(120)}' ===\n$rawReply\n")
         val display = ChatFormatter.stripMarkdown(clean)
