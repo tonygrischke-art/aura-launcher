@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.util.Log
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.actions.ActionResult
 import com.aetheria.aura.actions.AuraAction
@@ -290,7 +291,7 @@ object Commands {
         // Chat23: alias resolution ("alicia" -> the girlfriend's real name)
         // + raw transcript logging for the contact-matching evidence.
         val canonical = com.aetheria.aura.chat.UserFacts.canonicalName(a, who)
-        android.util.Log.i("AURA_CONTACT", "raw='$who' canonical='$canonical'")
+        android.util.Log.i("AURA_GENIE", "raw='$who' canonical='$canonical'")
         if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
             return "Allow contacts, then ask me again. Nothing was sent."
@@ -300,10 +301,22 @@ object Commands {
             Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%$canonical%"), null)?.use {
             while (it.moveToNext()) rows.add(Triple(it.getString(0), it.getString(1), it.getInt(2)))
         }
-        val exact = rows.filter { it.first.equals(canonical, true) }.ifEmpty { rows }
-        if (exact.isEmpty()) {
-            // Fuzzy: try the whole contacts list with a similarity score.
-            val near = fuzzyFind(a, canonical)
+        // Log top candidate matches for debugging contact resolution
+        val ranked = rows.sortedBy {
+            levenshtein(canonical.lowercase().replace(Regex("[^a-z0-9]"), ""), it.first.lowercase().replace(Regex("[^a-z0-9]"), ""))
+        }
+        Log.i("AURA_CONTACT", "candidates for '$canonical': ${ranked.take(3).joinToString(" | ") { "${it.first} (${it.second})" }}")
+        // Exact match required — no substring fallback. "Alisha" must not match
+        // "Dina Alisha's Mon" just because it contains "Alisha".
+        val exact = resolveContact(rows, canonical)
+        if (exact == null) {
+            // Check if there are multiple exact matches (disambiguation needed)
+            val exactMatches = rows.filter { it.first.equals(canonical, true) }.map { it.first }.distinct()
+            if (exactMatches.size > 1) {
+                return "Which one: ${exactMatches.joinToString()}? Say the full name. Nothing was sent."
+            }
+            // No exact match — try fuzzy
+            val near = fuzzyMatch(rows, canonical)
             if (near != null) {
                 pendingConfirm = PendingConfirm(near.first, near.second) {
                     use(near.first, near.second)
@@ -312,10 +325,7 @@ object Commands {
             }
             return "No contact called $canonical. Nothing was sent."
         }
-        val names = exact.map { it.first }.distinct()
-        if (names.size > 1) return "Which one: ${names.joinToString()}? Say the full name. Nothing was sent."
-        val pick = exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
-        return use(pick.first, pick.second)
+        return use(exact.first, exact.second)
     }
 
     /** Pending "Did you mean X?" — no message goes out until the user confirms. */
@@ -329,33 +339,38 @@ object Commands {
     /** True when a fuzzy contact match is waiting for a yes/no. */
     fun hasPendingConfirm(): Boolean = pendingConfirm != null
 
-    /**
-     * Fuzzy contact lookup over the WHOLE contacts list (not just the LIKE
-     * substring the raw query used). Normalized Levenshtein <= 2 wins; the
-     * closest single candidate is returned, never auto-sent.
+    /** Extract the best contact match from a list of candidates.
+     *
+     * Exact match wins. If multiple exact matches, returns null (caller must disambiguate).
+     * If no exact match, fuzzy match with Levenshtein <= 2 returns the single closest candidate,
+     * but only if it's clearly better than the runner-up (score gap >= 2).
+     *
+     * Pure function — no Android dependency, unit-testable.
      */
-    private fun fuzzyFind(a: Activity, who: String): Triple<String, String, Int>? {
-        val target = who.lowercase().replace(Regex("[^a-z0-9]"), "")
-        if (target.isBlank()) return null
-        var best: Triple<String, String, Int>? = null
-        var bestScore = Int.MAX_VALUE
-        a.contentResolver.query(
-            Phone.CONTENT_URI,
-            arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
-            null, null, null
-        )?.use {
-            while (it.moveToNext()) {
-                val name = it.getString(0)
-                val norm = name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                val score = levenshtein(target, norm)
-                if (score < bestScore) {
-                    bestScore = score
-                    best = Triple(name, it.getString(1), it.getInt(2))
-                }
-            }
-        }
-        return if (bestScore <= 2) best else null
-    }
+    fun resolveContact(candidates: List<Triple<String, String, Int>>, canonical: String): Triple<String, String, Int>? {
+         val exact = candidates.filter { it.first.equals(canonical, true) }
+         if (exact.isEmpty()) return null
+         val names = exact.map { it.first }.distinct()
+         if (names.size > 1) return null // caller must disambiguate
+         return exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
+     }
+
+     /** Fuzzy match over all contacts. Returns the single closest candidate if its
+      *  Levenshtein score is <= 2 AND at least 2 better than the runner-up,
+      *  otherwise null (caller must ask/disambiguate). */
+     fun fuzzyMatch(candidates: List<Triple<String, String, Int>>, who: String): Triple<String, String, Int>? {
+         val target = who.lowercase().replace(Regex("[^a-z0-9]"), "")
+         if (target.isBlank()) return null
+         val scored = candidates.map { c ->
+             val norm = c.first.lowercase().replace(Regex("[^a-z0-9]"), "")
+             Triple(c.first, c.second, levenshtein(target, norm))
+         }.filter { it.third <= 2 }
+         if (scored.isEmpty()) return null
+         val best = scored.minByOrNull { it.third }!!
+         val runnerUp = scored.filter { it.first != best.first }.minByOrNull { it.third }
+         if (runnerUp != null && best.third - runnerUp.third < 2) return null // too close to call
+         return best
+     }
 
     private fun levenshtein(a: String, b: String): Int {
         if (a == b) return 0
