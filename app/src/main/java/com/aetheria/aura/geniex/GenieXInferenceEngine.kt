@@ -3,13 +3,14 @@ package com.aetheria.aura.geniex
 import android.content.Context
 import android.util.Log
 import com.geniex.sdk.GenieXSdk
-import com.geniex.sdk.LlmWrapper
-import com.geniex.sdk.bean.ChatMessage
+import com.geniex.sdk.VlmWrapper
 import com.geniex.sdk.bean.ComputeUnitValue
 import com.geniex.sdk.bean.GenerationConfig
-import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
+import com.geniex.sdk.bean.VlmChatMessage
+import com.geniex.sdk.bean.VlmContent
+import com.geniex.sdk.bean.VlmCreateInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -88,7 +89,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
 
     /** Raw SDK wrapper; null until ensureLoaded() succeeds. */
     @Volatile
-    private var wrapper: LlmWrapper? = null
+    private var wrapper: VlmWrapper? = null
 
     /** Wall time of the single model load; 0 until loaded. */
     @Volatile
@@ -139,16 +140,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         }
         if (!initOk) error(lastError ?: "GenieX SDK init failed")
 
-        val input = LlmCreateInput(
+        val input = VlmCreateInput(
             model_path = cfg.absolutePath,
-            tokenizer_path = tok.absolutePath,
+            mmproj_path = File(dir, "vision_encoder.bin").absolutePath,
             config = ModelConfig(nCtx = 0, nGpuLayers = 0),
             runtime_id = "qairt",
             compute_unit = ComputeUnitValue.NPU.value,
+            vit_device_id = "0",
         )
         val t0 = System.currentTimeMillis()
         val built = try {
-            LlmWrapper.builder().llmCreateInput(input).build()
+            VlmWrapper.builder().vlmCreateInput(input).build()
         } catch (t: Throwable) {
             lastError = "load FAILED: ${t.javaClass.simpleName}: ${t.message}"
             error(lastError!!)
@@ -193,7 +195,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         trimHistoryLocked(historySnapshotLocked(system))
 
         val messages = historySnapshotLocked(system)
-            .map { ChatMessage(it.first, it.second) }
+            .map { VlmChatMessage(it.first, listOf(VlmContent("text", it.second)), emptyList(), "", "", "") }
             .toTypedArray()
 
         // Chat23: thinking OFF for normal chat (Qwen3 spent whole budgets
@@ -208,7 +210,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             val filtered = historySnapshotLocked(systemConv).filter { pair ->
                 !(pair.first == "assistant" && parseActionChat(pair.second))
             }
-            val messages2 = filtered.map { ChatMessage(it.first, it.second) }.toTypedArray()
+            val messages2 = filtered.map { VlmChatMessage(it.first, listOf(VlmContent("text", it.second)), emptyList(), "", "", "") }.toTypedArray()
             val second = runTurn(w, messages2, message, onToken, enableThinking = false)
             recordTurnLocked(message, second)
             return if (second.text.isNotBlank()) second else first.copy(text = "(no reply text)")
@@ -238,18 +240,18 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     ): ChatReply {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
-        return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken)
+        return runTurn(w, arrayOf(VlmChatMessage("user", listOf(VlmContent("text", message)), emptyList(), "", "", "")), message, onToken)
     }
 
     private suspend fun runTurn(
-        w: LlmWrapper,
-        historyMessages: Array<ChatMessage>,
+        w: VlmWrapper,
+        historyMessages: Array<VlmChatMessage>,
         userMessage: String,
         onToken: (String) -> Unit,
         enableThinking: Boolean = false,
         maxTokens: Int = MAX_GENERATION_TOKENS
     ): ChatReply = withContext(Dispatchers.IO) {
-        val conversation = historyMessages + ChatMessage("user", userMessage)
+        val conversation = historyMessages + VlmChatMessage("user", listOf(VlmContent("text", userMessage)), emptyList(), "", "", "")
         val formatted = try {
             w.applyChatTemplate(
                 conversation,
@@ -280,7 +282,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         val startMs = System.currentTimeMillis()
 
         try {
-            w.generateStreamFlow(prompt = formatted, config = config).collect { r ->
+            w.generateStreamFlow(formatted, config).collect { r ->
                 when (r) {
                     is LlmStreamResult.Token -> {
                         if (firstTokenMs == 0L) firstTokenMs = System.currentTimeMillis() - startMs
