@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
                     // Other personal facts ("my girlfriend is Alisha", aliases).
                     facts.maybeLearnFrom(this@MainActivity, cmd)
                         ?.let { vm.appendLocal(fromUser = false, text = it) }
+                        ?.let { return }
 
                     // Chat77: open settings by chat. Eve explains what each setting does,
                     // but permissions, web search key, and autonomy require your tap.
@@ -271,7 +272,9 @@ class MainActivity : ComponentActivity() {
                     // chat replies never trigger actions.
                     // Chat76: always show and save the user's message first, even for
                     // local commands, so the bubble and history are never lost.
-                    vm.appendLocal(fromUser = true, text = cmd)
+                    // Chat78 FIX 1: do NOT append here — submitChat() already appends
+                    // the user message at ChatViewModel.kt:100. Appending here too
+                    // causes duplicate bubbles.
                     when (val routed = CommandRouter.route(cmd)) {
                         is RoutedCommand.Local -> {
                             val out = CommandRouter.run(this@MainActivity, routed)

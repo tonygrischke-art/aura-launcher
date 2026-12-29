@@ -207,7 +207,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         message: String,
         onToken: (String) -> Unit = {}
     ): ChatReply {
-        ensureLoaded()
+        val loadMs = ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
         val system = SystemPrompts.AURA_CHAT(context) + " " +
             com.aetheria.aura.chat.UserFacts.systemPromptExtras(context) + " " +
@@ -224,7 +224,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         // Buffer the first pass so a raw action envelope (e.g. {"action":"say"...})
         // never streams into the chat bubble mid-generation. The bubble is
         // populated once from the final reply text after the action is parsed.
-        val first = runTurn(w, messages, message, { })
+        val first = runTurn(w, messages, message, { }, loadMs = loadMs)
         // Chat47: model returned {"action":"chat"} -> run plain-text second pass
         if (parseActionChat(first.rawText)) {
             val systemConv = SystemPrompts.AURA_CHAT_CONVERSATIONAL + " " +
@@ -271,7 +271,8 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     ): ChatReply {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
-        return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken)
+        val loadMs = lastLoadMs
+        return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken, loadMs = loadMs)
     }
 
     private suspend fun runTurn(
@@ -280,7 +281,8 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         userMessage: String,
         onToken: (String) -> Unit,
         enableThinking: Boolean = false,
-        maxTokens: Int = MAX_GENERATION_TOKENS
+        maxTokens: Int = MAX_GENERATION_TOKENS,
+        loadMs: Long = 0L
     ): ChatReply = withContext(Dispatchers.IO) {
         val conversation = historyMessages + ChatMessage("user", userMessage)
         val formatted = try {
@@ -372,7 +374,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             text = finalText,
             rawText = rawReply,
             backend = "NPU (QNN/HTP)",
-            loadMs = lastLoadMs,
+            loadMs = loadMs,
             ttftMs = firstTokenMs,
             latencyMs = latencyMs,
             tokensGenerated = ChatFormatter.estimateTokens(rawReply),
