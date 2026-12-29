@@ -249,6 +249,9 @@ class MainActivity : ComponentActivity() {
                     // Simple commands never reach the model: CommandRouter parses them
                     // in code and MainActivity runs them. Everything else is chat, and
                     // chat replies never trigger actions.
+                    // Chat76: always show and save the user's message first, even for
+                    // local commands, so the bubble and history are never lost.
+                    vm.appendLocal(fromUser = true, text = cmd)
                     when (val routed = CommandRouter.route(cmd)) {
                         is RoutedCommand.Local -> {
                             val out = CommandRouter.run(this@MainActivity, routed)

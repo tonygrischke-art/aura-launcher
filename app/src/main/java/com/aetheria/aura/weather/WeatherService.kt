@@ -77,9 +77,14 @@ object WeatherService {
             .containsMatchIn(text)
 
     /** "battery" / "charge level" — answered from the Android battery API. */
-    fun isBatteryQuestion(text: String): Boolean =
-        Regex("\\b(battery|charge level|power level)\\b", RegexOption.IGNORE_CASE)
-            .containsMatchIn(text)
+    fun isBatteryQuestion(text: String): Boolean {
+        val t = text.trim()
+        // Keyword shortcuts only fire on short messages; never match a keyword
+        // found inside a longer pasted text.
+        if (t.length > 60) return false
+        return Regex("\\b(battery|charge level|power level)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(t)
+    }
 
     // ------------------------------------------------------------- answers
 

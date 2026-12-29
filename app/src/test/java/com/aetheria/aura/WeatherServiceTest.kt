@@ -71,6 +71,16 @@ class WeatherServiceTest {
     }
 
     @Test
+    fun `battery question does not match inside longer text`() {
+        // A long pasted prompt mentioning battery must not trigger the shortcut.
+        val longText = "battery unrestricted settings optimization power saving mode enabled"
+        assertFalse(WeatherService.isBatteryQuestion(longText))
+        // Short battery queries still match.
+        assertTrue(WeatherService.isBatteryQuestion("battery"))
+        assertTrue(WeatherService.isBatteryQuestion("charge level"))
+    }
+
+    @Test
     fun `weather codes map to words`() {
         assertEquals("clear", WeatherService.describe(0))
         assertEquals("rain", WeatherService.describe(63))
