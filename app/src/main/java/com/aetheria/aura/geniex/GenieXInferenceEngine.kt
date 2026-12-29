@@ -182,6 +182,16 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         } catch (e: Exception) { false }
     }
 
+    /** Parse model output for {"action":"say","args":{"text":...}}; return the say text if present. */
+    private fun parseActionSay(text: String): String? {
+        return try {
+            val obj = JSONObject(text)
+            if (obj.has("action") && obj.getString("action") == "say") {
+                obj.optJSONObject("args")?.optString("text")?.takeIf { it.isNotBlank() }
+            } else null
+        } catch (e: Exception) { null }
+    }
+
     suspend fun chat(
         message: String,
         onToken: (String) -> Unit = {}
@@ -212,6 +222,14 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
             val second = runTurn(w, messages2, message, onToken, enableThinking = false)
             recordTurnLocked(message, second)
             return if (second.text.isNotBlank()) second else first.copy(text = "(no reply text)")
+        }
+
+        // Chat67: model returned {"action":"say","args":{"text":...}} -> show only
+        // the say text, never the raw JSON action object.
+        parseActionSay(first.rawText)?.let { sayText ->
+            val sayReply = first.copy(text = sayText)
+            recordTurnLocked(message, sayReply)
+            return sayReply
         }
 
         if (first.isError || first.text.isNotBlank()) {
