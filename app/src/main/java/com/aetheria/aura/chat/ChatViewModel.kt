@@ -1,18 +1,24 @@
 package com.aetheria.aura.chat
 
 import android.app.Application
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aetheria.aura.accessibility.AuraAccessibilityService
+import com.aetheria.aura.actions.AgentAction
+import com.aetheria.aura.actions.AgentActionResult
 import com.aetheria.aura.avatar.ChatMessage
 import com.aetheria.aura.geniex.GenieXInferenceEngine
 import com.aetheria.aura.models.ModelTier
 import com.aetheria.aura.models.TierRouter
+import com.aetheria.aura.safety.SafetyLayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Chat state holder for the Aura home screen.
@@ -117,21 +123,47 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     "${t.javaClass.simpleName}: ${t.message}"
                 )
             }
-            _messages.update { list ->
-                list.mapIndexed { i, m ->
-                    if (i == bubbleIndex) {
-                        // Plain-word error + Retry affordance (Stage 1).
-                        val text = when {
-                            reply.isError -> reply.text + " — say 'retry' to try again."
-                            else -> reply.text.ifBlank { "(the model returned no text)" }
-                        }
-                        m.copy(text = text)
-                    } else m
+            // Chat83: if the model returned an action JSON, execute it instead
+            // of showing raw JSON in the bubble.
+            val action = parseModelAction(reply.rawText)
+            if (action != null) {
+                val ctx: android.app.Application = getApplication()
+                val execResult: AgentActionResult = try {
+                    action.execute(
+                        ctx,
+                        ctx.getPackageManager(),
+                        SafetyLayer.currentAutonomy
+                    )
+                } catch (e: Exception) {
+                    AgentActionResult.Error("Action threw: ${e.message}")
+                }
+                val resultText = when (execResult) {
+                    is AgentActionResult.Success -> execResult.message ?: "Done."
+                    is AgentActionResult.Error -> "Action failed: ${execResult.reason}"
+                    is AgentActionResult.ConfirmationNeeded -> "Confirmation required: ${execResult.reason}"
+                }
+                _messages.update { list ->
+                    list.mapIndexed { i, m ->
+                        if (i == bubbleIndex) m.copy(text = resultText) else m
+                    }
+                }
+            } else {
+                _messages.update { list ->
+                    list.mapIndexed { i, m ->
+                        if (i == bubbleIndex) {
+                            val text = when {
+                                reply.isError -> reply.text + " — say 'retry' to try again."
+                                else -> reply.text.ifBlank { "(the model returned no text)" }
+                            }
+                            m.copy(text = text)
+                        } else m
+                    }
+                }
+                if (reply.statsLine.isNotBlank()) {
+                    append(ChatMessage(fromUser = false, text = reply.statsLine, isStats = true))
                 }
             }
-            if (reply.statsLine.isNotBlank()) {
-                append(ChatMessage(fromUser = false, text = reply.statsLine, isStats = true))
-            }
+
             _busy.value = false
             persist()
         }
@@ -169,6 +201,51 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun append(m: ChatMessage) {
         _messages.update { it + m }
+    }
+
+    /** Parse model output JSON into an AgentAction, or null if not an action. */
+    private fun parseModelAction(raw: String): AgentAction? {
+        return try {
+            val obj = JSONObject(raw)
+            val action = obj.optString("action", null) ?: return null
+            when (action) {
+                "back" -> AgentAction.Back
+                "home" -> AgentAction.Home
+                "tap" -> {
+                    val label = obj.optString("label", null)
+                    if (label.isNullOrBlank()) null else AgentAction.SemanticTap(label = label)
+                }
+                "scroll" -> {
+                    val direction = obj.optString("direction", "down")
+                    val steps = obj.optInt("steps", 1)
+                    AgentAction.Scroll(direction = direction, steps = steps)
+                }
+                "say" -> {
+                    val text = obj.optString("text", null)
+                    if (text.isNullOrBlank()) null else AgentAction.Say(text = text, useTts = false)
+                }
+                "open_app" -> {
+                    val target = obj.optString("target", null)
+                    if (target.isNullOrBlank()) null else AgentAction.OpenApp(target = target)
+                }
+                "open_url" -> {
+                    val url = obj.optString("url", null)
+                    if (url.isNullOrBlank()) null else AgentAction.OpenUrl(url = url)
+                }
+                "call" -> {
+                    val phone = obj.optString("phone", null)
+                    if (phone.isNullOrBlank()) null else AgentAction.Call(phoneNumber = phone)
+                }
+                "send_sms" -> {
+                    val phone = obj.optString("phone", null)
+                    val message = obj.optString("message", null)
+                    if (phone.isNullOrBlank()) null else AgentAction.SendSms(phoneNumber = phone, message = message)
+                }
+                else -> null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun persist() {
