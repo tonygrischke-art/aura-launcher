@@ -27,15 +27,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
+import androidx.compose.runtime.LaunchedEffect
 
-/** Settings hub. Today: the GenieX probe (local NPU engine test) and model settings. Later: memory, web search key, autonomy level, voice — same entry pattern. */
+/** Settings hub. Settings: Genie Probe, Persona, Voice, Memory, Web Search Key,
+ * Autonomy Level, Permissions, Shizuku. Each entry has a one-line explanation.
+ */
 @Composable
-fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit) {
-    var page by remember { mutableStateOf("hub") }
+fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit, initialPage: String? = null) {
+    var page by remember { mutableStateOf(initialPage ?: "hub") }
+    LaunchedEffect(initialPage) {
+        if (initialPage != null) page = initialPage
+    }
 
     when (page) {
         "genie" -> GenieProbeScreen(onBack = { page = "hub" })
         "persona" -> PersonaSettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "voice" -> VoiceSettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "memory" -> MemorySettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "websearch" -> WebSearchSettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "autonomy" -> AutonomySettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "permissions" -> PermissionsSettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "shizuku" -> ShizukuSettingsScreen(ctx = ctx, onBack = { page = "hub" })
         else -> Column(
             Modifier
                 .fillMaxSize()
@@ -79,9 +91,38 @@ fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit) {
                 subtitle = "Spoken, formal, brief, or custom. Editable in Settings."
             ) { page = "persona" }
             Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Voice & Microphone",
+                subtitle = "Hands-free voice input. Tap the mic to speak."
+            ) { page = "voice" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Memory",
+                subtitle = "Facts Eve remembers about you. View, edit, delete."
+            ) { page = "memory" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Web Search Key",
+                subtitle = "API key for web search lookups. Stored privately."
+            ) { page = "websearch" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Autonomy Level",
+                subtitle = "Low = ask before every action. High = act on confirmed commands."
+            ) { page = "autonomy" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Permissions",
+                subtitle = "Microphone, Location, Camera — view and request."
+            ) { page = "permissions" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Shizuku",
+                subtitle = "Privileged access via Shizuku service."
+            ) { page = "shizuku" }
+            Spacer(Modifier.height(16.dp))
             Text(
-                "More settings arrive with their features:\n" +
-                    "memory · web search key · autonomy level · voice · models",
+                "Model settings are in the Model Settings screen from the home gear.",
                 color = Color.White.copy(alpha = 0.35f), fontSize = 12.sp
             )
         }

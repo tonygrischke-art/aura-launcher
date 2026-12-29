@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 var focused by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf<String?>(null) }
                 var showSettings by remember { mutableStateOf(false) }
+                var settingsPage by remember { mutableStateOf<String?>(null) }
                 var recognizing by remember { mutableStateOf(false) }
                 var pendingFact by remember { mutableStateOf<String?>(null) }
 
@@ -210,6 +211,25 @@ class MainActivity : ComponentActivity() {
                     facts.maybeLearnFrom(this@MainActivity, cmd)
                         ?.let { vm.appendLocal(fromUser = false, text = it) }
 
+                    // Chat77: open settings by chat. Eve explains what each setting does,
+                    // but permissions, web search key, and autonomy require your tap.
+                    val settingsCmd = when {
+                        Regex("^open settings|^show settings|^go to settings", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "hub"
+                        Regex("^voice settings|^microphone settings", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "voice"
+                        Regex("^memory settings|^remembered facts", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "memory"
+                        Regex("^web search|^search key|^search api", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "websearch"
+                        Regex("^autonomy|^autonomy level", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "autonomy"
+                        Regex("^permission", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "permissions"
+                        Regex("^shizuku", RegexOption.IGNORE_CASE).containsMatchIn(cmd) -> "shizuku"
+                        else -> null
+                    }
+                    settingsCmd?.let { page ->
+                        settingsPage = page
+                        showSettings = true
+                        vm.appendLocal(fromUser = false, text = settingsExplanation(page))
+                        return
+                    }
+
                     // Chat23 FIX 2: "what tools/skills do you have" is answered
                     // from the code-owned registry, never from the model.
                     if (Regex(
@@ -346,7 +366,12 @@ class MainActivity : ComponentActivity() {
                 Surface(color = Color.Black) {
                     if (showSettings) {
                         BackHandler { showSettings = false }
-                        SettingsHubScreen(ctx = this@MainActivity, onBack = { showSettings = false })
+                        SettingsHubScreen(
+                            ctx = this@MainActivity,
+                            onBack = { showSettings = false },
+                            initialPage = settingsPage
+                        )
+                        settingsPage = null
                     } else if (showChats) {
                         // Chat33: the recent-chats list is the entry point.
                         if (chats.isEmpty()) chats = vm.conversations()
@@ -468,4 +493,16 @@ private fun isSensitive(text: String): Boolean {
     return t.contains("password") || t.contains("passwd") || t.contains("pin") ||
         t.contains("credit card") || t.contains("card number") || t.contains("cvv") ||
         t.contains("ssn") || t.contains("social security") || Regex("\\b\\d{4}\\s*\\d{4}\\s*\\d{4}\\s*\\d{4}\\b").containsMatchIn(text)
+}
+
+/** One-line explanation of each settings page, shown when Eve opens settings by chat. */
+private fun settingsExplanation(page: String): String = when (page) {
+    "hub" -> "Settings hub. Tap any row to open it."
+    "voice" -> "Voice & Microphone — turn hands-free voice input on or off."
+    "memory" -> "Memory — facts Eve remembers about you. View, edit, delete."
+    "websearch" -> "Web Search Key — API key for web search lookups. Stored privately."
+    "autonomy" -> "Autonomy Level — low = ask before every action, high = act on confirmed commands."
+    "permissions" -> "Permissions — Microphone, Location, Camera — view and request."
+    "shizuku" -> "Shizuku — privileged access via Shizuku service."
+    else -> "Settings hub."
 }

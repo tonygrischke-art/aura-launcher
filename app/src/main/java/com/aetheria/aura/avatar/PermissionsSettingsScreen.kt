@@ -1,0 +1,158 @@
+package com.aetheria.aura.avatar
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aetheria.aura.AuraPrefs
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.setValue
+
+/** Permissions settings: view status and request missing permissions. */
+@Composable
+fun PermissionsSettingsScreen(
+    ctx: android.content.Context,
+    onBack: () -> Unit
+) {
+    val recordAudio = ContextCompat.checkSelfPermission(
+        ctx, Manifest.permission.RECORD_AUDIO
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val fineLocation = ContextCompat.checkSelfPermission(
+        ctx, Manifest.permission.ACCESS_FINE_LOCATION
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val camera = ContextCompat.checkSelfPermission(
+        ctx, Manifest.permission.CAMERA
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        // Refresh state by recomposing; AuraPrefs doesn't track these, but the
+        // checkSelfPermission call above reads the current grant state.
+    }
+    val locationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> }
+    val cameraPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 20.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "←",
+                color = AuraColors.Cyan,
+                fontSize = 22.sp,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onBack() }
+                    .padding(6.dp)
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
+            Text(
+                "Permissions",
+                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+
+        Text(
+            text = "App permissions Eve needs",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+
+        permRow(
+            title = "Microphone",
+            subtitle = "Voice input — Eve listens when you tap the mic",
+            granted = recordAudio,
+            onRequest = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+            ctx = ctx
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+        permRow(
+            title = "Location",
+            subtitle = "Weather answers — Eve checks current conditions",
+            granted = fineLocation,
+            onRequest = { locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+            ctx = ctx
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+        permRow(
+            title = "Camera",
+            subtitle = "Vision — Eve can see what's on screen or through the camera",
+            granted = camera,
+            onRequest = { cameraPermission.launch(Manifest.permission.CAMERA) },
+            ctx = ctx
+        )
+    }
+}
+
+@Composable
+private fun permRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    onRequest: () -> Unit,
+    ctx: android.content.Context
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x0AFFFFFF))
+            .clickable { onRequest() }
+            .padding(horizontal = 18.dp, vertical = 15.dp)
+    ) {
+        Column(
+            Modifier.weight(1f)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.6f)
+            )
+        }
+        Text(
+            text = if (granted) "Granted" else "Not granted",
+            color = if (granted) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.5f)
+        )
+    }
+}
