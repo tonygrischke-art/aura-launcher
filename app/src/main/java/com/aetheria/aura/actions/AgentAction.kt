@@ -1,8 +1,10 @@
 package com.aetheria.aura.actions
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import com.aetheria.aura.accessibility.AuraAccessibilityService
 import com.aetheria.aura.safety.SafetyLayer
 
 /** Extended action schema for the Agent Loop.
@@ -255,24 +257,56 @@ sealed class AgentAction {
                 AgentActionResult.Error(reason)
             }
 
-            // Deliberately unimplemented in Chat19: these report failure
-            // instead of faking success. Never claim a gesture happened.
-            is SemanticTap ->
-                AgentActionResult.Error(
-                    "SemanticTap not implemented: '$label'" +
-                        if (fallback != null) " (fallback: $fallback)" else ""
-                )
+            // Screen control gestures via AccessibilityService
+            is SemanticTap -> {
+                val service = AuraAccessibilityService.instance
+                if (service == null) {
+                    AgentActionResult.Error(
+                        "SemanticTap '$label' failed: AccessibilityService not running"
+                    )
+                } else if (service.click("text:$label")) {
+                    AgentActionResult.Success("Tapped: $label")
+                } else if (fallback != null && service.click("text:$fallback")) {
+                    AgentActionResult.Success("Tapped fallback: $fallback")
+                } else {
+                    AgentActionResult.Error(
+                        "SemanticTap '$label' not found on screen" +
+                            if (fallback != null) " (fallback: $fallback also not found)" else ""
+                    )
+                }
+            }
 
-            is Scroll ->
-                AgentActionResult.Error(
-                    "Scroll not implemented: $direction x$steps step(s)"
-                )
+            is Scroll -> {
+                val service = AuraAccessibilityService.instance
+                if (service == null) {
+                    AgentActionResult.Error(
+                        "Scroll $direction x$steps failed: AccessibilityService not running"
+                    )
+                } else {
+                    service.swipe(direction, steps)
+                    AgentActionResult.Success("Scrolled: $direction x$steps step(s)")
+                }
+            }
 
-            Home ->
-                AgentActionResult.Error("Home not implemented")
+            Home -> {
+                val service = AuraAccessibilityService.instance
+                if (service == null) {
+                    AgentActionResult.Error("Home failed: AccessibilityService not running")
+                } else {
+                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    AgentActionResult.Success("Home pressed")
+                }
+            }
 
-            Back ->
-                AgentActionResult.Error("Back not implemented")
+            Back -> {
+                val service = AuraAccessibilityService.instance
+                if (service == null) {
+                    AgentActionResult.Error("Back failed: AccessibilityService not running")
+                } else {
+                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    AgentActionResult.Success("Back pressed")
+                }
+            }
         }
     }
 }
