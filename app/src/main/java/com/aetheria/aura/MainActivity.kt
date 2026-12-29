@@ -278,6 +278,23 @@ class MainActivity : ComponentActivity() {
                 ) { granted ->
                     if (granted) voice.start() else status = "Microphone permission denied"
                 }
+                // First launch: ask for microphone permission so voice works out of the box.
+                val firstLaunchMicPermission = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (!granted) status = "Microphone permission denied"
+                }
+                // First-launch permission requests happen once, on the first frame.
+                LaunchedEffect(Unit) {
+                    if (!AuraPrefs.permissionsRequested) {
+                        AuraPrefs.permissionsRequested = true
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            firstLaunchMicPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }
                 DisposableEffect(Unit) {
                     val root = window.decorView
                     val r = android.graphics.Rect()
@@ -344,7 +361,7 @@ class MainActivity : ComponentActivity() {
                         val mood = when {
                             recognizing -> AuraMood.LISTENING
                             busy -> AuraMood.THINKING
-                            focused -> AuraMood.LISTENING
+                            focused -> AuraMood.IDLE
                             else -> AuraMood.IDLE
                         }
                         AuraHomeScreen(
