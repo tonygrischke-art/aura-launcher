@@ -25,9 +25,9 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 72
-        versionName = "0.1.0-eve-Chat72"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat72\"")
+        versionCode = 73
+        versionName = "0.1.0-eve-Chat73"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat73\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -95,7 +95,7 @@ kotlin {
 // wrong QAIRT build can win. Both engines therefore share qnn-runtime:2.52.0,
 // required by the SM8850 LFM3 Omni context binary. Done in the build script so
 // a local Termux build and CI resolve identically.
-val geniexVersion = "0.12.0"
+val geniexVersion = "0.14.0"
 val geniexDir = File(rootProject.projectDir, "build/geniex")
 val geniexAar = File(geniexDir, "geniex-android-$geniexVersion-nodup.aar")
 val qnnDuplicates = setOf(
