@@ -348,12 +348,13 @@ object Commands {
      * Pure function — no Android dependency, unit-testable.
      */
     fun resolveContact(candidates: List<Triple<String, String, Int>>, canonical: String): Triple<String, String, Int>? {
-         val exact = candidates.filter { it.first.equals(canonical, true) }
-         if (exact.isEmpty()) return null
-         val names = exact.map { it.first }.distinct()
-         if (names.size > 1) return null // caller must disambiguate
-         return exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
-     }
+        val exact = candidates.filter { it.first.equals(canonical, true) }
+        if (exact.isEmpty()) return null
+        val names = exact.map { it.first }.distinct()
+        if (names.size > 1) return null // caller must disambiguate (multiple names match)
+        if (exact.size > 1) return null // same name, multiple contacts → disambiguate
+        return exact.firstOrNull { it.third == Phone.TYPE_MOBILE } ?: exact.first()
+    }
 
      /** Fuzzy match over all contacts. Returns the single closest candidate if its
       *  Levenshtein score is <= 2 AND at least 2 better than the runner-up,
@@ -368,7 +369,7 @@ object Commands {
          if (scored.isEmpty()) return null
          val best = scored.minByOrNull { it.third }!!
          val runnerUp = scored.filter { it.first != best.first }.minByOrNull { it.third }
-         if (runnerUp != null && best.third - runnerUp.third < 2) return null // too close to call
+         if (runnerUp != null && runnerUp.third - best.third < 2) return null // too close to call
          return best
      }
 
