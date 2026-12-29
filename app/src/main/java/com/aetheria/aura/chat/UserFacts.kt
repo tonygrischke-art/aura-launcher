@@ -21,7 +21,8 @@ object UserFacts {
     data class Facts(
         val girlfriend: String? = null,
         val userName: String? = null,
-        val aliases: Map<String, String> = emptyMap()
+        val aliases: Map<String, String> = emptyMap(),
+        val facts: Map<String, String> = emptyMap()
     )
 
     private const val TAG = "AURA_FACTS"
@@ -38,10 +39,15 @@ object UserFacts {
             o.optJSONObject("aliases")?.let { a ->
                 a.keys().forEach { k -> aliases[k.lowercase()] = a.getString(k) }
             }
+            val facts = mutableMapOf<String, String>()
+            o.optJSONObject("facts")?.let { fct ->
+                fct.keys().forEach { k -> facts[k] = fct.getString(k) }
+            }
             Facts(
                 girlfriend = o.optString("girlfriend", "").ifBlank { null },
                 userName = o.optString("userName", "").ifBlank { null },
-                aliases = aliases
+                aliases = aliases,
+                facts = facts
             )
         } catch (e: Exception) {
             Log.w(TAG, "load failed: ${e.message}")
@@ -57,6 +63,9 @@ object UserFacts {
             val a = JSONObject()
             facts.aliases.forEach { (k, v) -> a.put(k, v) }
             o.put("aliases", a)
+            val ft = JSONObject()
+            facts.facts.forEach { (k, v) -> ft.put(k, v) }
+            o.put("facts", ft)
             file(ctx).writeText(o.toString())
         } catch (e: Exception) {
             Log.w(TAG, "save failed: ${e.message}")
@@ -76,6 +85,9 @@ object UserFacts {
                     "their girlfriend, not a generic name."
             )
         }
+        f.facts.forEach { (key, value) ->
+            parts.add("The user's $key is $value.")
+        }
         f.aliases.forEach { (alias, real) ->
             if (!alias.equals(real, true)) {
                 parts.add("When the user says '$alias', they mean $real.")
@@ -94,6 +106,32 @@ object UserFacts {
             if (name.trim().equals("alicia", true) || name.trim().equals(gf, true)) return gf
         }
         return name
+    }
+
+    /** Get a remembered fact by key, or null if unknown. */
+    fun getFact(ctx: Context, key: String): String? {
+        return load(ctx).facts[key]
+    }
+
+    /** Save a remembered fact (key -> value). Never stores passwords or card numbers. */
+    fun rememberFact(ctx: Context, key: String, value: String) {
+        val f = load(ctx)
+        save(ctx, f.copy(facts = f.facts + (key to value)))
+        Log.i(TAG, "remembered fact=$key")
+    }
+
+    /** Delete a remembered fact by key. */
+    fun forgetFact(ctx: Context, key: String) {
+        val f = load(ctx)
+        if (f.facts.containsKey(key)) {
+            save(ctx, f.copy(facts = f.facts - key))
+            Log.i(TAG, "forgot fact=$key")
+        }
+    }
+
+    /** All remembered facts (for the Settings > Memory screen). */
+    fun allFacts(ctx: Context): Map<String, String> {
+        return load(ctx).facts
     }
 
     /**
