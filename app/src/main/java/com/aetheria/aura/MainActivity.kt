@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                 var status by remember { mutableStateOf<String?>(null) }
                 var showSettings by remember { mutableStateOf(false) }
                 var recognizing by remember { mutableStateOf(false) }
+                var pendingFact by remember { mutableStateOf<String?>(null) }
 
                 // Chat33 + design spec: the shell OPENS on the main screen (chat
                 // inline, per the Screen 1 spec sheet); the Chats view is one
@@ -342,7 +343,7 @@ class MainActivity : ComponentActivity() {
                 Surface(color = Color.Black) {
                     if (showSettings) {
                         BackHandler { showSettings = false }
-                        SettingsHubScreen(onBack = { showSettings = false })
+                        SettingsHubScreen(ctx = this@MainActivity, onBack = { showSettings = false })
                     } else if (showChats) {
                         // Chat33: the recent-chats list is the entry point.
                         if (chats.isEmpty()) chats = vm.conversations()
@@ -456,4 +457,12 @@ fun AuraTheme(content: @Composable () -> Unit) {
         ),
         content = content
     )
+}
+
+/** True when a fact key or value looks like a password, card number, or secret — never store it. */
+private fun isSensitive(text: String): Boolean {
+    val t = text.lowercase()
+    return t.contains("password") || t.contains("passwd") || t.contains("pin") ||
+        t.contains("credit card") || t.contains("card number") || t.contains("cvv") ||
+        t.contains("ssn") || t.contains("social security") || Regex("\\b\\d{4}\\s*\\d{4}\\s*\\d{4}\\s*\\d{4}\\b").containsMatchIn(text)
 }

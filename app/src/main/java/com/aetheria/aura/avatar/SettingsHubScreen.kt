@@ -30,11 +30,12 @@ import com.aetheria.aura.BuildConfig
 
 /** Settings hub. Today: the GenieX probe (local NPU engine test) and model settings. Later: memory, web search key, autonomy level, voice — same entry pattern. */
 @Composable
-fun SettingsHubScreen(onBack: () -> Unit) {
+fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit) {
     var page by remember { mutableStateOf("hub") }
 
     when (page) {
         "genie" -> GenieProbeScreen(onBack = { page = "hub" })
+        "persona" -> PersonaSettingsScreen(ctx = ctx, onBack = { page = "hub" })
         else -> Column(
             Modifier
                 .fillMaxSize()
@@ -72,6 +73,11 @@ fun SettingsHubScreen(onBack: () -> Unit) {
                 title = "Genie Probe (Qwen3-1.7B · NPU)",
                 subtitle = "Load the staged QAIRT bundle and ask it one question"
             ) { page = "genie" }
+            Spacer(Modifier.height(16.dp))
+            SettingRow(
+                title = "Persona & Speaking Style",
+                subtitle = "Spoken, formal, brief, or custom. Editable in Settings."
+            ) { page = "persona" }
             Spacer(Modifier.height(16.dp))
             Text(
                 "More settings arrive with their features:\n" +
