@@ -192,6 +192,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         } catch (e: Exception) { null }
     }
 
+    /** Model name derived from the loaded bundle directory (e.g. "qwen3-1.7b" -> "Qwen3-1.7B"), never hardcoded. */
+    private fun bundleModelName(): String {
+        val raw = BUNDLE_DIR_NAME.substringAfterLast('/')
+        return raw.split('-').joinToString("-") { s ->
+            when {
+                s.endsWith("b") && s.dropLast(1).all { c -> c.isDigit() || c == '.' } -> s.dropLast(1) + "B"
+                else -> s[0].uppercase() + s.substring(1)
+            }
+        }
+    }
+
     suspend fun chat(
         message: String,
         onToken: (String) -> Unit = {}
@@ -199,7 +210,8 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
         val system = SystemPrompts.AURA_CHAT + " " +
-            com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
+            com.aetheria.aura.chat.UserFacts.systemPromptExtras(context) + " " +
+            "I am running ${bundleModelName()} on this phone's NPU."
         trimHistoryLocked(historySnapshotLocked(system))
 
         val messages = historySnapshotLocked(system)
