@@ -221,7 +221,10 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         // Chat23: thinking OFF for normal chat (Qwen3 spent whole budgets
         // reasoning and left nothing to show). Auto-retry once with a larger
         // budget instead of telling the user to "ask again".
-        val first = runTurn(w, messages, message, onToken, enableThinking = false)
+        // Buffer the first pass so a raw action envelope (e.g. {"action":"say"...})
+        // never streams into the chat bubble mid-generation. The bubble is
+        // populated once from the final reply text after the action is parsed.
+        val first = runTurn(w, messages, message, { })
         // Chat47: model returned {"action":"chat"} -> run plain-text second pass
         if (parseActionChat(first.rawText)) {
             val systemConv = SystemPrompts.AURA_CHAT_CONVERSATIONAL + " " +
