@@ -25,9 +25,9 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 78
-        versionName = "0.1.0-eve-Chat78"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat78\"")
+        versionCode = 79
+        versionName = "0.1.0-eve-Chat79"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat79\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -96,6 +96,7 @@ kotlin {
 // required by the SM8850 LFM3 Omni context binary. Done in the build script so
 // a local Termux build and CI resolve identically.
 val geniexVersion = "0.14.0"
+val shizukuVersion = "13.1.5"
 val geniexDir = File(rootProject.projectDir, "build/geniex")
 val geniexAar = File(geniexDir, "geniex-android-$geniexVersion-nodup.aar")
 val qnnDuplicates = setOf(
@@ -159,6 +160,9 @@ dependencies {
     // GenieX SDK (Qualcomm AI Engine Direct / QAIRT + llama.cpp) for the Qwen3-VL-4B
     // QAIRT bundle. AAR prepared above with duplicate QNN libs removed.
     implementation(files(geniexAar))
+    // Shizuku API for privileged device actions (MIT License)
+    implementation("dev.rikka.shizuku:api:$shizukuVersion")
+    implementation("dev.rikka.shizuku:provider:$shizukuVersion")
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
