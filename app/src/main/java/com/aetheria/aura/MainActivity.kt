@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -278,9 +279,12 @@ class MainActivity : ComponentActivity() {
                     when (val routed = CommandRouter.route(cmd)) {
                         is RoutedCommand.Local -> {
                             val out = CommandRouter.run(this@MainActivity, routed)
+                            // A recorded receipt means the action succeeded: the receipt
+                            // card is the acknowledgement, so no chat bubble is added.
+                            val receipt = com.aetheria.aura.receipts.ActionReceipts.consumeLastRecorded()
                             Log.i(GenieXInferenceEngine.TAG,
                                 "local command: ${routed.kind} '${routed.target}' -> $out")
-                            vm.appendLocal(fromUser = false, text = out)
+                            if (receipt == null) vm.appendLocal(fromUser = false, text = out)
                             return
                         }
                         RoutedCommand.Chat -> Unit
@@ -367,6 +371,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Surface(color = Color.Black) {
+                    Box {
                     if (showSettings) {
                         BackHandler { showSettings = false }
                         SettingsHubScreen(
@@ -421,6 +426,9 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                    }
+                    // Receipt stack overlays everything on the home/chat screens.
+                    com.aetheria.aura.receipts.ActionReceiptOverlay()
                 }
             }
         }

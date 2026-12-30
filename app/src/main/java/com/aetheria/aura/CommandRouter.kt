@@ -1,9 +1,12 @@
 package com.aetheria.aura
 
 import android.app.Activity
+import android.app.NotificationManager
+import android.media.AudioManager
 import android.util.Log
 import com.aetheria.aura.actions.AgentAction
 import com.aetheria.aura.actions.AgentActionResult
+import com.aetheria.aura.receipts.ActionReceipts
 import com.aetheria.aura.safety.SafetyLayer
 
 /**
@@ -195,9 +198,30 @@ object CommandRouter {
         return RoutedCommand.Chat
     }
 
-    /** Run a locally parsed command. Returns the text to show in the chat bubble. */
+    /** Run a locally parsed command. Returns the text to show in the chat bubble.
+     * Pure device toggles additionally record an ActionReceipt (no chat bubble is
+     * expected for those — the caller checks [ActionReceipts.consumeLastRecorded]). */
     fun run(activity: Activity, local: RoutedCommand.Local): String {
+        val start = System.currentTimeMillis()
+        // Capture pre-action state for the undoable toggles before dispatch runs.
+        val nm = try {
+            activity.getSystemService(Activity.NOTIFICATION_SERVICE) as? NotificationManager
+        } catch (_: Throwable) { null }
+        val am = try {
+            activity.getSystemService(Activity.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Throwable) { null }
+        val prevDnd: Int? = if (local.kind == RoutedCommand.Local.Kind.DND &&
+            nm?.isNotificationPolicyAccessGranted == true
+        ) {
+            try { nm.currentInterruptionFilter } catch (_: Throwable) { null }
+        } else null
+        val prevVolume: Int? = if (local.kind == RoutedCommand.Local.Kind.VOLUME) {
+            try { am?.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Throwable) { null }
+        } else null
+
         val result = dispatch(activity, local)
+        val duration = System.currentTimeMillis() - start
+        recordReceipt(activity, local, duration, result, prevDnd, prevVolume, nm, am)
         // Stage 2: action history — every executed local command is logged.
         try {
             java.io.File(activity.filesDir, "action_log.txt").appendText(
@@ -205,6 +229,70 @@ object CommandRouter {
             )
         } catch (_: Throwable) {}
         return result
+    }
+
+    /**
+     * Record a receipt for the reversible device toggles. Only successful executions
+     * produce a receipt — failure text falls through to the normal chat path so the
+     * user still sees what went wrong (permission missing, no camera, …).
+     */
+    private fun recordReceipt(
+        activity: Activity,
+        local: RoutedCommand.Local,
+        durationMs: Long,
+        result: String,
+        prevDnd: Int?,
+        prevVolume: Int?,
+        nm: NotificationManager?,
+        am: AudioManager?
+    ) {
+        when (local.kind) {
+            RoutedCommand.Local.Kind.FLASHLIGHT -> {
+                val wantOn = local.target == "on"
+                if (result == (if (wantOn) "Flashlight on" else "Flashlight off")) {
+                    ActionReceipts.record(if (wantOn) "Flashlight ON" else "Flashlight OFF", durationMs) {
+                        Commands.flashlight(activity, !wantOn)
+                    }
+                }
+            }
+            RoutedCommand.Local.Kind.DND -> {
+                val wantOn = local.target == "on"
+                if (result == (if (wantOn) "Do Not Disturb on" else "Do Not Disturb off") &&
+                    prevDnd != null && nm != null
+                ) {
+                    ActionReceipts.record(if (wantOn) "DND ON" else "DND OFF", durationMs) {
+                        try {
+                            nm.setInterruptionFilter(prevDnd)
+                            "Do Not Disturb restored"
+                        } catch (e: Exception) {
+                            "DND restore failed: ${e.message}"
+                        }
+                    }
+                }
+            }
+            RoutedCommand.Local.Kind.VOLUME -> {
+                val label = when (local.target) {
+                    "up" -> "Volume up"
+                    "down" -> "Volume down"
+                    "mute" -> "Muted"
+                    "unmute" -> "Unmuted"
+                    else -> null
+                }
+                if (label != null && result == label && prevVolume != null && am != null) {
+                    ActionReceipts.record(label, durationMs) {
+                        // setStreamVolume also clears the mute flag, so this one call
+                        // undoes both index changes and mute/unmute.
+                        try {
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, prevVolume, 0)
+                            "Volume restored"
+                        } catch (e: Exception) {
+                            "Volume restore failed: ${e.message}"
+                        }
+                    }
+                }
+            }
+            else -> Unit
+        }
     }
 
     private fun dispatch(activity: Activity, local: RoutedCommand.Local): String = when (local.kind) {
