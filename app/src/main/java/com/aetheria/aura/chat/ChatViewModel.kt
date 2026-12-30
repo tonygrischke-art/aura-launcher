@@ -125,7 +125,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Chat83: if the model returned an action JSON, execute it instead
             // of showing raw JSON in the bubble.
+            Log.i("AURA_CHAT_VM", "parseModelAction input rawText='${reply.rawText}'")
             val action = parseModelAction(reply.rawText)
+            Log.i("AURA_CHAT_VM", "parseModelAction result=$action")
             if (action != null) {
                 val ctx: android.app.Application = getApplication()
                 val execResult: AgentActionResult = try {
@@ -142,21 +144,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     is AgentActionResult.Error -> "Action failed: ${execResult.reason}"
                     is AgentActionResult.ConfirmationNeeded -> "Confirmation required: ${execResult.reason}"
                 }
+                Log.i("AURA_CHAT_VM", "turn_log action_parsed=$action dispatched=$execResult resultText='$resultText'")
                 _messages.update { list ->
                     list.mapIndexed { i, m ->
                         if (i == bubbleIndex) m.copy(text = resultText) else m
                     }
                 }
             } else {
+                // Chat84: never render raw action JSON as a bubble.
+                val displayText = sanitizeModelText(reply.rawText, reply.text, reply.isError)
+                Log.i("AURA_CHAT_VM", "turn_log action_parsed=null dispatched=false resultText='$displayText'")
                 _messages.update { list ->
                     list.mapIndexed { i, m ->
-                        if (i == bubbleIndex) {
-                            val text = when {
-                                reply.isError -> reply.text + " — say 'retry' to try again."
-                                else -> reply.text.ifBlank { "(the model returned no text)" }
-                            }
-                            m.copy(text = text)
-                        } else m
+                        if (i == bubbleIndex) m.copy(text = displayText) else m
                     }
                 }
                 if (reply.statsLine.isNotBlank()) {
@@ -203,50 +203,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _messages.update { it + m }
     }
 
-    /** Parse model output JSON into an AgentAction, or null if not an action. */
-    private fun parseModelAction(raw: String): AgentAction? {
-        return try {
-            val obj = JSONObject(raw)
-            val action = obj.optString("action", null) ?: return null
-            when (action) {
-                "back" -> AgentAction.Back
-                "home" -> AgentAction.Home
-                "tap" -> {
-                    val label = obj.optString("label", null)
-                    if (label.isNullOrBlank()) null else AgentAction.SemanticTap(label = label)
-                }
-                "scroll" -> {
-                    val direction = obj.optString("direction", "down")
-                    val steps = obj.optInt("steps", 1)
-                    AgentAction.Scroll(direction = direction, steps = steps)
-                }
-                "say" -> {
-                    val text = obj.optString("text", null)
-                    if (text.isNullOrBlank()) null else AgentAction.Say(text = text, useTts = false)
-                }
-                "open_app" -> {
-                    val target = obj.optString("target", null)
-                    if (target.isNullOrBlank()) null else AgentAction.OpenApp(target = target)
-                }
-                "open_url" -> {
-                    val url = obj.optString("url", null)
-                    if (url.isNullOrBlank()) null else AgentAction.OpenUrl(url = url)
-                }
-                "call" -> {
-                    val phone = obj.optString("phone", null)
-                    if (phone.isNullOrBlank()) null else AgentAction.Call(phoneNumber = phone)
-                }
-                "send_sms" -> {
-                    val phone = obj.optString("phone", null)
-                    val message = obj.optString("message", null)
-                    if (phone.isNullOrBlank()) null else AgentAction.SendSms(phoneNumber = phone, message = message)
-                }
-                else -> null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
+    /** Parse model output JSON into an AgentAction, or null if not an action.
+     *  Delegates to ModelActionParser for the shared UI entry point. */
+    private fun parseModelAction(raw: String): AgentAction? = ModelActionParser.parse(raw)
+
+    /** Sanitize model output text so the bubble never shows raw JSON action objects.
+     *  Delegates to ModelActionParser.sanitize for the shared UI entry point. */
+    private fun sanitizeModelText(raw: String, text: String, isError: Boolean): String =
+        ModelActionParser.sanitize(raw, text, isError)
 
     private fun persist() {
         conversationId?.let { store.save(it, _messages.value) }

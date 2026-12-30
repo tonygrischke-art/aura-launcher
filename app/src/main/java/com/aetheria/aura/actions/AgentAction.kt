@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import com.aetheria.aura.accessibility.AuraAccessibilityService
 import com.aetheria.aura.safety.SafetyLayer
 
@@ -303,6 +304,7 @@ sealed class AgentAction {
                 if (service == null) {
                     AgentActionResult.Error("Back failed: AccessibilityService not running")
                 } else {
+                    Log.i("AURA_AGENT", "Back pressed - executing GLOBAL_ACTION_BACK")
                     service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     AgentActionResult.Success("Back pressed")
                 }

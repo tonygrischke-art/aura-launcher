@@ -1,6 +1,10 @@
 package com.aetheria.aura
 
 import android.app.Activity
+import android.util.Log
+import com.aetheria.aura.actions.AgentAction
+import com.aetheria.aura.actions.AgentActionResult
+import com.aetheria.aura.safety.SafetyLayer
 
 /**
  * Decides, in code, whether a message is a device command or plain conversation.
@@ -27,7 +31,13 @@ sealed class RoutedCommand {
             /** target: the text to share. */
             SHARE,
             /** Screenshot of the current screen. */
-            SCREENSHOT
+            SCREENSHOT,
+            /** Home button press. */
+            HOME,
+            /** Back button press. */
+            BACK,
+            /** Scroll direction + steps: "down 1", "up 3", "left 2", "right 1". */
+            SCROLL
         }
     }
 
@@ -140,6 +150,21 @@ object CommandRouter {
         match("^share\\s+(.+)$")
             ?.let { return RoutedCommand.Local(RoutedCommand.Local.Kind.SHARE, it) }
 
+        // Home / back button presses: "go home", "press home", "go back".
+        match("^(?:go|press)\\s+(home|back)$")
+            ?.let { v -> return RoutedCommand.Local(
+                if (v == "home") RoutedCommand.Local.Kind.HOME else RoutedCommand.Local.Kind.BACK,
+                v.lowercase()
+            ) }
+        // Scroll: "scroll down", "scroll up", "scroll left", "scroll right",
+        // optionally with steps: "scroll down x3".
+        val scrollMatch = Regex("^(scroll)\\s+(down|up|left|right)(?:\\s+x\\s*(\\d+))?$", RegexOption.IGNORE_CASE).find(c)
+        if (scrollMatch != null) {
+            val dir = scrollMatch.groupValues[2].lowercase()
+            val steps = scrollMatch.groupValues[3].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 1
+            return RoutedCommand.Local(RoutedCommand.Local.Kind.SCROLL, dir, steps.toString())
+        }
+
         // Screenshot
         if (Regex("^(?:take\\s+a?\\s*|get\\s+a?\\s*|capture(?:\\s+the)?\\s+)?screen\\s?shot$",
                 RegexOption.IGNORE_CASE).containsMatchIn(c))
@@ -200,6 +225,22 @@ object CommandRouter {
         RoutedCommand.Local.Kind.BLUETOOTH -> Commands.bluetooth(activity, local.target)
         RoutedCommand.Local.Kind.SHARE -> Commands.share(activity, local.target)
         RoutedCommand.Local.Kind.SCREENSHOT -> Commands.screenshot(activity)
+        RoutedCommand.Local.Kind.HOME ->
+            resultText(AgentAction.Home.execute(activity, activity.packageManager, SafetyLayer.currentAutonomy))
+        RoutedCommand.Local.Kind.BACK ->
+            resultText(AgentAction.Back.execute(activity, activity.packageManager, SafetyLayer.currentAutonomy))
+        RoutedCommand.Local.Kind.SCROLL -> {
+            val steps = (local.body?.toIntOrNull() ?: 1).coerceIn(1, 100)
+            resultText(AgentAction.Scroll(direction = local.target, steps = steps)
+                .execute(activity, activity.packageManager, SafetyLayer.currentAutonomy))
+        }
+    }
+
+    /** Success shows its message; errors report their reason instead of "Done.". */
+    private fun resultText(r: AgentActionResult): String = when (r) {
+        is AgentActionResult.Success -> r.message ?: "Done."
+        is AgentActionResult.Error -> "Action failed: ${r.reason}"
+        is AgentActionResult.ConfirmationNeeded -> "Confirmation required: ${r.reason}"
     }
 
     /** "on"/"off" would be a lie for Wi-Fi/BT: the OS forbids direct toggles. */

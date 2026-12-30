@@ -157,6 +157,38 @@ class CommandRouterTest {
     }
 
     @Test
+    fun goHomeIsRoutedToCode() {
+        assertEquals(RoutedCommand.Local.Kind.HOME, kind("go home"))
+        assertEquals(RoutedCommand.Local.Kind.HOME, kind("press home"))
+    }
+
+    @Test
+    fun goBackIsRoutedToCode() {
+        assertEquals(RoutedCommand.Local.Kind.BACK, kind("go back"))
+        assertEquals(RoutedCommand.Local.Kind.BACK, kind("press back"))
+    }
+
+    @Test
+    fun scrollDirectionsAreRoutedToCode() {
+        assertEquals(RoutedCommand.Local.Kind.SCROLL, kind("scroll down"))
+        assertEquals("down", local("scroll down")?.target)
+        assertEquals(RoutedCommand.Local.Kind.SCROLL, kind("scroll up"))
+        assertEquals("up", local("scroll up")?.target)
+        assertEquals(RoutedCommand.Local.Kind.SCROLL, kind("scroll left"))
+        assertEquals("left", local("scroll left")?.target)
+        assertEquals(RoutedCommand.Local.Kind.SCROLL, kind("scroll right"))
+        assertEquals("right", local("scroll right")?.target)
+    }
+
+    @Test
+    fun scrollStepsAreParsed() {
+        val r = local("scroll down x3")
+        assertEquals(RoutedCommand.Local.Kind.SCROLL, r?.kind)
+        assertEquals("down", r?.target)
+        assertEquals("3", r?.body)
+    }
+
+    @Test
     fun deviceVerbPhrasingsDoNotShadowChat() {
         // Plain sentences that mention a device must still reach the model.
         assertTrue(CommandRouter.route("how do I mute my microphone") is RoutedCommand.Chat)
