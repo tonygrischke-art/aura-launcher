@@ -26,9 +26,9 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 85
-        versionName = "0.1.0-eve-Chat85"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat85\"")
+        versionCode = 86
+        versionName = "0.1.0-eve-Chat86"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat86\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -116,7 +116,7 @@ if (!geniexAar.exists()) {
             "$geniexVersion/geniex-android-$geniexVersion.aar"
         logger.lifecycle("Downloading $url")
         try {
-            original.outputStream().use { out ->
+            geniexOriginal.outputStream().use { out ->
                 URL(url).openStream().use { it.copyTo(out) }
             }
         } catch (e: Exception) {
@@ -124,7 +124,7 @@ if (!geniexAar.exists()) {
         }
     }
     if (geniexOriginal.exists() && !geniexAar.exists()) {
-        ZipFile(original).use { zin ->
+        ZipFile(geniexOriginal).use { zin ->
             ZipOutputStream(geniexAar.outputStream()).use { zout ->
                 zin.entries().asSequence()
                     .filter { File(it.name).name !in qnnDuplicates }
