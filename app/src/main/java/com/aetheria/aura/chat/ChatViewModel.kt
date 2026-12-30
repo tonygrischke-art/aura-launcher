@@ -60,11 +60,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * come from this conversation only.
      */
     fun openConversation(id: String) {
-        val restored = store.load(id)
+        val restored = migrateLegacyTranscript(store.load(id))
         conversationId = id
         _messages.value = restored
         feedEngine(restored)
+        persist()
         Log.i(TAG, "opened conversation $id (${restored.size} messages)")
+    }
+
+    /**
+     * Chat35: one-time repair of legacy bubbles written by older builds:
+     *  - "Spoke: …" prefix stripped (Say used to wrap replies in it; the user
+     *    saw the wrapper, not the reply);
+     *  - raw {"action": …} model bubbles dropped (never show JSON to the user);
+     *  - app status lines persisted on the user's side ("Scrolled: …",
+     *    "Action failed: …") flipped to Eve's side.
+     * Returns the migrated list unchanged when nothing needed fixing.
+     */
+    private fun migrateLegacyTranscript(messages: List<ChatMessage>): List<ChatMessage> {
+        fun isActionJson(t: String): Boolean {
+            val s = t.trim()
+            return s.startsWith("{") && s.endsWith("}") &&
+                try { org.json.JSONObject(s).has("action") } catch (_: Throwable) { false }
+        }
+        var changed = 0
+        val out = ArrayList<ChatMessage>(messages.size)
+        for (m in messages) {
+            var msg = m
+            if (!msg.isStats) {
+                if (!msg.fromUser && msg.text.startsWith("Spoke: ")) {
+                    msg = msg.copy(text = msg.text.removePrefix("Spoke: "))
+                    changed++
+                }
+                if (!msg.fromUser && isActionJson(msg.text)) {
+                    changed++
+                    continue
+                }
+                if (msg.fromUser &&
+                    (msg.text.startsWith("Scrolled:") || msg.text.startsWith("Action failed:"))
+                ) {
+                    msg = msg.copy(fromUser = false)
+                    changed++
+                }
+            }
+            out.add(msg)
+        }
+        if (changed > 0) Log.i(TAG, "legacy transcript migrated: $changed fix(es)")
+        return if (changed > 0) out else messages
     }
 
     /** Start a fresh, empty conversation (a new id, nothing restored). */
@@ -108,13 +150,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _busy.value = true
         val bubbleIndex = _messages.value.size
         append(ChatMessage(fromUser = false, text = ""))
+        // Chat91: no preload at app start — the first turn pays the NPU load.
+        // Say so in the bubble instead of showing a blank bubble ("Loading…").
+        if (!engine.isLoaded) {
+            _messages.update { list ->
+                list.mapIndexed { i, m -> if (i == bubbleIndex) m.copy(text = "Loading…") else m }
+            }
+        }
 
         val job = viewModelScope.launch {
             val reply = try {
                 engine.chat(text) { token ->
                     _messages.update { list ->
                         list.mapIndexed { i, m ->
-                            if (i == bubbleIndex) m.copy(text = m.text + token) else m
+                            if (i == bubbleIndex) {
+                                val cur = m.text
+                                m.copy(text = if (cur == "Loading…") token else cur + token)
+                            } else m
                         }
                     }
                 }

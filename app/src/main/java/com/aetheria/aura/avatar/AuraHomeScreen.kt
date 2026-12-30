@@ -207,6 +207,9 @@ fun AuraHomeScreen(
     onToggleMinimize: () -> Unit = {},
     /** Back to the recent-chats list. */
     onOpenChats: () -> Unit = {},
+    /** Chat35: non-null when accessibility is off and a command needed it.
+     *  Renders a tappable "Enable accessibility" chip above the status line. */
+    onEnableAccessibility: (() -> Unit)? = null,
     /** Chat34: the rail's "New Chat" action - a fresh chat on this screen. */
     onNewChat: () -> Unit = {},
 ) {
@@ -417,15 +420,17 @@ fun AuraHomeScreen(
 
         // Chat20 B: context chip — the app you're actually in, from real
         // accessibility window events. Tap reads its visible text into chat.
+        // Chat35: background stops short of the right rail (its own gutter).
         if (screenContext != null) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .padding(end = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(GlassBg)
                     .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
                     .clickable { onScreenContextClick() }
-                    .padding(start = 14.dp, end = 56.dp),
+                    .padding(start = 14.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -452,10 +457,12 @@ fun AuraHomeScreen(
         }
 
         // Brief slot: idle-only, expandable; hidden once the conversation starts
+        // Chat35: background stops short of the right rail (its own gutter).
         if (mood == AuraMood.IDLE && messages.isEmpty()) {
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .padding(end = 54.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(GlassBg)
                     .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
@@ -630,7 +637,40 @@ fun AuraHomeScreen(
         }
 
         if (status != null) {
-            Text(status, color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp)
+            Text(status, color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp,
+                modifier = Modifier.padding(end = 54.dp))
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Chat35: accessibility prompt — shown when a command needed the
+        // accessibility service and couldn't run. One tap opens the settings page.
+        if (onEnableAccessibility != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(end = 54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x26F59E0B))
+                    .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(12.dp))
+                    .clickable { onEnableAccessibility() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFF59E0B))
+                )
+                Spacer(Modifier.size(9.dp))
+                Text(
+                    "Accessibility is off — tap to enable it",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("→", color = Color(0xFFF59E0B), fontSize = 14.sp)
+            }
             Spacer(Modifier.height(8.dp))
         }
 

@@ -16,17 +16,32 @@ class AuraApplication : Application() {
         if (BuildConfig.DEBUG) {
             timber.log.Timber.plant(timber.log.Timber.DebugTree())
         }
-        // Chat72: preload the GenieX Qwen3-1.7B model at app start on a background
-        // coroutine so the first chat turn doesn't pay the ~4s load cost.
+        // Chat91: NO model preload at app start. The GenieX Qwen3-1.7B NPU
+        // bundle (~4 GB of DMA-BUF) loads lazily on first use; see
+        // GenieXInferenceEngine.ensureLoaded() and ChatViewModel.submitChat()
+        // which shows "Loading…" until the first turn is ready.
+    }
+
+    /**
+     * Chat91: release the NPU model when the system reports serious memory
+     * pressure. On Android 14+ (targetSdk 36) the only delivered levels are
+     * UI_HIDDEN / BACKGROUND / MODERATE / COMPLETE — the RUNNING_* levels are
+     * deprecated and never delivered, so the serious ones to honor are
+     * MODERATE (60) and COMPLETE (80); RUNNING_CRITICAL (15) is handled too
+     * should an OEM still dispatch it. UI_HIDDEN is NOT honored here: it is
+     * not a memory signal, and the idle timer in the engine covers it.
+     * Never unloads mid-reply — the engine guards on activeGenerations.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val serious = level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL
+        timber.log.Timber.tag("AURA_GENIE").i("onTrimMemory level=$level serious=$serious")
+        if (!serious) return
         appScope.launch {
-            val engine = GenieXInferenceEngine.getInstance(applicationContext)
             try {
-                val loadMs = engine.ensureLoaded()
-                timber.log.Timber.tag("AURA_GENIE").i(
-                    "model preloaded at app start in ${loadMs} ms"
-                )
+                GenieXInferenceEngine.getInstance(applicationContext).unload(reason = "trimMemory($level)")
             } catch (e: Throwable) {
-                timber.log.Timber.tag("AURA_GENIE").e(e, "model preload failed: ${e.message}")
+                timber.log.Timber.tag("AURA_GENIE").e(e, "trim-memory unload failed: ${e.message}")
             }
         }
     }

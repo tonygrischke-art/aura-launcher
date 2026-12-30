@@ -11,9 +11,17 @@ import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import org.json.JSONObject
 
@@ -79,6 +87,12 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
          */
         private const val MAX_GENERATION_TOKENS = 1024
 
+        /** Chat91: idle lifetime of a loaded model before it is unloaded. */
+        const val IDLE_UNLOAD_MS = 3L * 60 * 1000
+
+        /** Chat91: how often the idle monitor checks for an unloadable model. */
+        private const val IDLE_CHECK_INTERVAL_MS = 30_000L
+
         /** Shown when the whole reply was reasoning that hit the token cap. */
         const val ALL_THINKING_MESSAGE: String =
             "(the model used every token on reasoning and got cut off — nothing to show. Ask again.)"
@@ -109,6 +123,33 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     private val history = mutableListOf<Pair<String, String>>()
     private val historyLock = Any()
 
+    /** Chat91: serializes model loads so two callers can never double-load the NPU bundle. */
+    private val loadMutex = Mutex()
+
+    /** Chat91: number of in-flight generations; unload is refused while > 0 (never mid-reply). */
+    private val activeGenerations = AtomicInteger(0)
+
+    /** Chat91: wall clock of the last model use (load or generation); 0 = never used. */
+    private val lastActiveAt = AtomicLong(0L)
+
+    /** Chat91: engine-lifetime scope for the idle-unload monitor. */
+    private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        monitorScope.launch {
+            while (true) {
+                delay(IDLE_CHECK_INTERVAL_MS)
+                val last = lastActiveAt.get()
+                val idleFor = if (last > 0L) System.currentTimeMillis() - last else -1L
+                if (isLoaded && last > 0L && idleFor >= IDLE_UNLOAD_MS &&
+                    activeGenerations.get() == 0
+                ) {
+                    unload(reason = "idle ${idleFor}ms")
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- load
 
     /**
@@ -118,6 +159,9 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
      */
     suspend fun ensureLoaded(): Long = withContext(Dispatchers.IO) {
         if (isLoaded) return@withContext 0L
+        loadMutex.withLock {
+        if (isLoaded) return@withLock 0L
+        lastActiveAt.set(System.currentTimeMillis())
 
         val dir = File(context.filesDir, BUNDLE_DIR_NAME)
         val cfg = File(dir, "genie_config.json")
@@ -164,7 +208,9 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         timber.log.Timber.tag(TAG).i(
             "model loaded ONCE in ${lastLoadMs} ms (runtime=qairt, compute=NPU, ctx=$CONTEXT_SIZE)"
         )
+        lastActiveAt.set(System.currentTimeMillis())
         lastLoadMs
+        }
     }
 
     // ---------------------------------------------------------------- chat
@@ -199,6 +245,9 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         message: String,
         onToken: (String) -> Unit = {}
     ): ChatReply {
+        activeGenerations.incrementAndGet()
+        lastActiveAt.set(System.currentTimeMillis())
+        try {
         val loadMs = ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
         val system = SystemPrompts.AURA_CHAT(context) + " " +
@@ -241,6 +290,10 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         recordTurnLocked(message, retry)
         return if (retry.text.isNotBlank()) retry
         else first.copy(text = "(no reply text)")
+        } finally {
+            activeGenerations.decrementAndGet()
+            lastActiveAt.set(System.currentTimeMillis())
+        }
     }
 
     /** Streaming one-liner used by the probe screen: a fixed question, full raw reply. */
@@ -248,10 +301,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         message: String,
         onToken: (String) -> Unit = {}
     ): ChatReply {
+        activeGenerations.incrementAndGet()
+        lastActiveAt.set(System.currentTimeMillis())
+        try {
         ensureLoaded()
         val w = wrapper ?: return ChatReply.error("model not loaded")
         val loadMs = lastLoadMs
         return runTurn(w, arrayOf(ChatMessage("user", message)), message, onToken, loadMs = loadMs)
+        } finally {
+            activeGenerations.decrementAndGet()
+            lastActiveAt.set(System.currentTimeMillis())
+        }
     }
 
     private suspend fun runTurn(
@@ -435,16 +495,33 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
      */
     fun restoreHistory(pairs: List<Pair<String, String>>) = synchronized(historyLock) {
         val sanitized = mutableListOf<Pair<String, String>>()
-        for ((role, text) in pairs) {
+        val seenAssistant = mutableSetOf<String>()
+        for ((role, rawText) in pairs) {
+            val text = rawText.trim()
             if (text.isBlank()) continue
-            val last = sanitized.lastOrNull()
-            if (role == "user" && last != null && last.first == "user") continue
-            if (role == "assistant" && last != null &&
-                last.first == "assistant" && last.second == text) continue
+            if (role == "user" && text.startsWith("Action failed:")) continue
+            if (role == "user") {
+                val last = sanitized.lastOrNull()
+                if (last != null && last.first == "user") continue
+            }
+            if (role == "assistant") {
+                if (parseAsActionJson(text) != null) continue
+                val last = sanitized.lastOrNull()
+                if (last != null && last.first == "assistant" && last.second == text) continue
+                if (!seenAssistant.add(text)) continue
+            }
             sanitized.add(role to text)
         }
         history.clear()
         history.addAll(sanitized)
+    }
+
+    /** True-ish: [text] parses as a JSON object carrying an "action" key. */
+    private fun parseAsActionJson(text: String): JSONObject? = try {
+        val t = text.trim()
+        if (t.startsWith("{") && t.endsWith("}")) JSONObject(t).takeIf { it.has("action") } else null
+    } catch (_: Throwable) {
+        null
     }
 
     // ------------------------------------------------------------- unload
@@ -454,15 +531,37 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         try { wrapper?.stopStream() } catch (_: Throwable) {}
     }
 
-    /** Release the model. Only for process teardown; chat reloads on demand. */
-    suspend fun unload() {
-        wrapper?.let {
-            try { it.stopStream() } catch (_: Throwable) {}
-            try { it.destroy() } catch (_: Throwable) {}
+    /**
+     * Chat91: release the model and its native NPU handles. Idempotent, and
+     * refused while a generation is in flight — the model is NEVER unloaded
+     * mid-reply. Conversation history (plain strings, a few KB) is KEPT so the
+     * next turn, which reloads the model on demand, resumes with context.
+     * Native side: LlmWrapper.stopStream() + destroy() — in the GenieX SDK
+     * close() is literally destroy() — and the QAIRT/HTP .so handles are
+     * per-process, released at process death. GenieXSdk has no teardown API.
+     */
+    suspend fun unload(reason: String = "manual") {
+        val inFlight = activeGenerations.get()
+        if (inFlight > 0) {
+            Log.i(TAG, "unload(reason=$reason) refused: $inFlight generation(s) in flight")
+            return
+        }
+        val w = wrapper
+        if (w == null) {
+            isLoaded = false
+            Log.i(TAG, "unload(reason=$reason): nothing to unload")
+            return
         }
         wrapper = null
+        try { w.stopStream() } catch (t: Throwable) {
+            Log.w(TAG, "stopStream during unload failed: ${t.message}")
+        }
+        try { w.destroy() } catch (t: Throwable) {
+            Log.e(TAG, "destroy during unload failed: ${t.message}")
+        }
         isLoaded = false
-        resetHistory()
+        lastActiveAt.set(0L)
+        Log.i(TAG, "model UNLOADED (reason=$reason); native NPU handles released; history kept (${history.size} pairs)")
     }
 }
 

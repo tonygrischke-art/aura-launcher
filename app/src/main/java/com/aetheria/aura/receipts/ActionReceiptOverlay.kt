@@ -25,8 +25,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  *
  *  - a new receipt appears as a slim card (label · duration · Undo) and fades after 3s
  *  - swiping the card sideways dismisses it early
- *  - once faded, a small "Receipts · n" pill remains; tapping it opens the history stack
- *  - the stack lists everything still held (cap 20), each row swipe-free with Undo / dismiss
+ *  - tapping the card expands the full history stack (Undo / dismiss per row, cap 20)
+ *
+ * Chat35: there is deliberately NO persistent pill once the card fades — it covered
+ * the stats line. The top-bar action-log button remains the permanent history entry.
  *
  * Purely visual: all state lives in [ActionReceipts]. No chat bubbles are created here.
  */
@@ -91,17 +93,6 @@ fun ActionReceiptOverlay(modifier: Modifier = Modifier) {
                     },
                     onExpand = { expanded = true }
                 )
-            } else if (receipts.isNotEmpty()) {
-                // Faded state: a minimal pill keeps the stack reachable.
-                Box(
-                    modifier = Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .background(Color(0xB31E1E1E))
-                        .clickable { expanded = true }
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text("Receipts · ${receipts.size}", color = Color(0xFF00E5FF), fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp))
-                }
             }
         }
     }
