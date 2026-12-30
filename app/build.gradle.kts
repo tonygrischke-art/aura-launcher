@@ -3,6 +3,7 @@ import java.net.URL
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -25,9 +26,9 @@ android {
         applicationId = "com.aetheria.aura"
         minSdk = 31
         targetSdk = 36
-        versionCode = 84
-        versionName = "0.1.0-eve-Chat84"
-        buildConfigField("String", "CHAT_LABEL", "\"Chat84\"")
+        versionCode = 85
+        versionName = "0.1.0-eve-Chat85"
+        buildConfigField("String", "CHAT_LABEL", "\"Chat85\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -97,36 +98,48 @@ kotlin {
 // a local Termux build and CI resolve identically.
 val geniexVersion = "0.14.0"
 val shizukuVersion = "13.1.5"
-val geniexDir = File(rootProject.projectDir, "build/geniex")
+val geniexDir = File(rootProject.projectDir, "app/geniex")
 val geniexAar = File(geniexDir, "geniex-android-$geniexVersion-nodup.aar")
+val geniexOriginal = File(geniexDir, "geniex-android-$geniexVersion.aar")
 val qnnDuplicates = setOf(
     "libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so",
     "libQnnHtpV79Skel.so", "libQnnHtpV79Stub.so",
     "libQnnHtpV81Skel.so", "libQnnHtpV81Stub.so"
 )
+// CI-safe: the vendored AAR under app/geniex/ is authoritative. geniex-android is not
+// published on Maven Central, so the URL download below 404s at configure time on CI.
+// It stays as a local-dev fallback only; a missing AAR fails the build explicitly.
 if (!geniexAar.exists()) {
     geniexDir.mkdirs()
-    val original = File(geniexDir, "geniex-android-$geniexVersion.aar")
-    if (!original.exists()) {
+    if (!geniexOriginal.exists()) {
         val url = "https://repo1.maven.org/maven2/com/qualcomm/qti/geniex-android/" +
             "$geniexVersion/geniex-android-$geniexVersion.aar"
         logger.lifecycle("Downloading $url")
-        original.outputStream().use { out ->
-            URL(url).openStream().use { it.copyTo(out) }
+        try {
+            original.outputStream().use { out ->
+                URL(url).openStream().use { it.copyTo(out) }
+            }
+        } catch (e: Exception) {
+            logger.lifecycle("GenieX download failed ($e); required: $geniexAar")
         }
     }
-    ZipFile(original).use { zin ->
-        ZipOutputStream(geniexAar.outputStream()).use { zout ->
-            zin.entries().asSequence()
-                .filter { File(it.name).name !in qnnDuplicates }
-                .forEach { e ->
-                    zout.putNextEntry(ZipEntry(e.name))
-                    if (!e.isDirectory) zin.getInputStream(e).use { it.copyTo(zout) }
-                    zout.closeEntry()
-                }
+    if (geniexOriginal.exists() && !geniexAar.exists()) {
+        ZipFile(original).use { zin ->
+            ZipOutputStream(geniexAar.outputStream()).use { zout ->
+                zin.entries().asSequence()
+                    .filter { File(it.name).name !in qnnDuplicates }
+                    .forEach { e ->
+                        zout.putNextEntry(ZipEntry(e.name))
+                        if (!e.isDirectory) zin.getInputStream(e).use { it.copyTo(zout) }
+                        zout.closeEntry()
+                    }
+            }
         }
+        logger.lifecycle("Stripped ${qnnDuplicates.size} duplicate QNN libs -> $geniexAar")
     }
-    logger.lifecycle("Stripped ${qnnDuplicates.size} duplicate QNN libs -> $geniexAar")
+}
+if (!geniexAar.exists()) {
+    throw GradleException("GenieX AAR not found at $geniexAar. Vendor geniex-android-$geniexVersion-nodup.aar under app/geniex/ or fix the download URL.")
 }
 
 dependencies {
