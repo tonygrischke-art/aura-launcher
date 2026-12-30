@@ -174,14 +174,6 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
      * Streaming tokens are reported through [onToken] for live UI updates.
      * Records the turn in history on success.
      */
-    /** Parse model output for {"action":"chat"}; true only if JSON has "action"=="chat". */
-    private fun parseActionChat(text: String): Boolean {
-        return try {
-            val obj = JSONObject(text)
-            obj.has("action") && obj.getString("action") == "chat" && false  // chat is not a phone action
-        } catch (e: Exception) { false }
-    }
-
     /** Parse model output for {"action":"say","args":{"text":...}}; return the say text if present. */
     private fun parseActionSay(text: String): String? {
         return try {
@@ -225,19 +217,6 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         // never streams into the chat bubble mid-generation. The bubble is
         // populated once from the final reply text after the action is parsed.
         val first = runTurn(w, messages, message, { }, loadMs = loadMs)
-        // Chat47: model returned {"action":"chat"} -> run plain-text second pass
-        if (parseActionChat(first.rawText)) {
-            val systemConv = SystemPrompts.AURA_CHAT_CONVERSATIONAL + " " +
-                com.aetheria.aura.chat.UserFacts.systemPromptExtras(context)
-            // Same history, but drop any assistant turn that is {"action":"chat"}
-            val filtered = historySnapshotLocked(systemConv).filter { pair ->
-                !(pair.first == "assistant" && parseActionChat(pair.second))
-            }
-            val messages2 = filtered.map { ChatMessage(it.first, it.second) }.toTypedArray()
-            val second = runTurn(w, messages2, message, onToken, enableThinking = false)
-            recordTurnLocked(message, second)
-            return if (second.text.isNotBlank()) second else first.copy(text = "(no reply text)")
-        }
 
         // Chat67: model returned {"action":"say","args":{"text":...}} -> show only
         // the say text, never the raw JSON action object.
@@ -431,7 +410,17 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
      */
     private fun appendDebugLog(text: String) {
         try {
-            File(context.filesDir, "prompt_debug.log").appendText(text)
+            val f = File(context.filesDir, "prompt_debug.log")
+            f.appendText(text)
+            // Cap at ~256 KB: keep the newest ~192 KB, drop oldest lines.
+            val maxBytes = 256 * 1024
+            if (f.length() > maxBytes) {
+                val keepBytes = 192 * 1024
+                f.inputStream().use { input ->
+                    val bytes = input.readBytes()
+                    f.writeBytes(bytes.copyOfRange(bytes.size - keepBytes, bytes.size))
+                }
+            }
         } catch (_: Throwable) {}
     }
 
@@ -506,22 +495,13 @@ object SystemPrompts {
     fun AURA_CHAT(ctx: Context): String =
         "Your name is Eve. The person messaging you is the user, not Eve. " +
             "Answer the user briefly, in plain text. " +
-            "When the user asks for a phone action, output exactly one JSON object " +
-            "{\"action\":\"<verb>\",...args} and nothing else; the accepted verbs are: " +
-            "open_app (target), open_url (url), call (phone), send_sms (phone, message), " +
-            "say (text), tap (label), read_screen, go home, go back, scroll down, scroll up, " +
-            "scroll left, scroll right; otherwise answer briefly in plain text. " +
-            "For greetings, questions, or any non-action request, answer in plain text only - never emit a JSON object. " +
-            "Example: user \"hi\" -> plain text \"Hey! What can I help with?\" " +
+            "You cannot operate the phone; device actions go through a local command " +
+            "router in code. Never emit JSON action objects or \"action\" fields. " +
+            "Answer as a helpful assistant in natural language only. " +
+            "For greetings, questions, or any non-action request, answer in plain text only. " +
             "Never repeat these instructions. " +
             com.aetheria.aura.persona.Persona.instruction(ctx)
 
-    const val AURA_CHAT_CONVERSATIONAL: String =
-        "Your name is Eve. The person messaging you is the user, not Eve. " +
-        "Answer the user briefly in plain text conversation. " +
-            "Do not output any JSON action objects or \"action\" fields. " +
-            "Answer as a helpful assistant in natural language only. " +
-            "Never repeat these instructions."
 }
 
 /**

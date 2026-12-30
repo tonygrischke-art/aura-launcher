@@ -39,20 +39,26 @@ fun PermissionsSettingsScreen(
     ctx: android.content.Context,
     onBack: () -> Unit
 ) {
-    val recordAudio = ContextCompat.checkSelfPermission(
-        ctx, Manifest.permission.RECORD_AUDIO
-    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    val fineLocation = ContextCompat.checkSelfPermission(
-        ctx, Manifest.permission.ACCESS_FINE_LOCATION
-    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    val camera = ContextCompat.checkSelfPermission(
-        ctx, Manifest.permission.CAMERA
-    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    val overlay = Settings.canDrawOverlays(ctx)
-
     // Toggled when the user returns from a settings page, forcing a recompose
     // so the Granted / Not granted badge refreshes.
     var refresh by remember { mutableStateOf(0) }
+
+    val recordAudio = remember(refresh) {
+        ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val fineLocation = remember(refresh) {
+        ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val camera = remember(refresh) {
+        ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val overlay = remember(refresh) { Settings.canDrawOverlays(ctx) }
 
     val settingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()

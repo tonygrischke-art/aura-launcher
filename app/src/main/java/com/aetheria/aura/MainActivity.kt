@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity() {
                             val out = CommandRouter.run(this@MainActivity, routed)
                             Log.i(GenieXInferenceEngine.TAG,
                                 "local command: ${routed.kind} '${routed.target}' -> $out")
-                            vm.appendLocal(fromUser = true, text = out)
+                            vm.appendLocal(fromUser = false, text = out)
                             return
                         }
                         RoutedCommand.Chat -> Unit

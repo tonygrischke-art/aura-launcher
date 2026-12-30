@@ -38,7 +38,7 @@ class AuraAccessibilityService : AccessibilityService() {
         // FLAG_REPORT_VIEW_IDS programmatically.
         val info = serviceInfo
         if (info != null) {
-            info.flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
             serviceInfo = info
             Log.i(TAG, "Accessibility service connected with flags: ${info.flags}")
         }

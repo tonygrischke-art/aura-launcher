@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -177,12 +178,13 @@ object AgentLoop {
     }
 
     /** Wait until the screen hash differs from [previousHash] or timeout elapses. */
-    private fun waitForScreenChange(previousHash: String?, timeoutMs: Long): Boolean {
+    private suspend fun waitForScreenChange(previousHash: String?, timeoutMs: Long): Boolean {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < timeoutMs) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val current = dumpScreen()?.hashCode()?.toString()
             if (current != null && current != previousHash) return true
-            Thread.sleep(200)
+            kotlinx.coroutines.delay(200)
         }
         return false
     }
