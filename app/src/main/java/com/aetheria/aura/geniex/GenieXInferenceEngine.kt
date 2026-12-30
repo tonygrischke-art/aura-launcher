@@ -532,20 +532,48 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
     }
 
     /**
-     * Chat91: release the model and its native NPU handles. Idempotent, and
+     * Chat92: unload on serious trim pressure only when no reply is running
+     * AND the model has been idle at least [minIdleMs]. No-op otherwise.
+     */
+    suspend fun unloadIfIdle(minIdleMs: Long, reason: String) {
+        val inFlight = activeGenerations.get()
+        val last = lastActiveAt.get()
+        val idleFor = if (last > 0L) System.currentTimeMillis() - last else Long.MAX_VALUE
+        if (inFlight != 0) {
+            Log.i(TAG, "unloadIfIdle(reason=$reason) skipped: $inFlight generation(s) in flight")
+            return
+        }
+        if (!isLoaded) {
+            Log.i(TAG, "unloadIfIdle(reason=$reason) skipped: model not loaded")
+            return
+        }
+        if (idleFor < minIdleMs) {
+            Log.i(TAG, "unloadIfIdle(reason=$reason) skipped: idle ${idleFor}ms < ${minIdleMs}ms")
+            return
+        }
+        unload(reason = reason)
+    }
+
+    /**
+     * Chat91/92: release the model and its native NPU handles. Idempotent, and
      * refused while a generation is in flight — the model is NEVER unloaded
-     * mid-reply. Conversation history (plain strings, a few KB) is KEPT so the
-     * next turn, which reloads the model on demand, resumes with context.
+     * mid-reply. Takes the SAME mutex as ensureLoaded(), so the load and the
+     * unload are mutually exclusive: a wrapper can never be destroyed while a
+     * reply is starting up, and after an unload the next ensureLoaded() sees
+     * isLoaded=false and builds a fresh wrapper instead of handing out a
+     * destroyed one. Conversation history (plain strings, a few KB) is KEPT so
+     * the next turn, which reloads the model on demand, resumes with context.
      * Native side: LlmWrapper.stopStream() + destroy() — in the GenieX SDK
      * close() is literally destroy() — and the QAIRT/HTP .so handles are
      * per-process, released at process death. GenieXSdk has no teardown API.
      */
     suspend fun unload(reason: String = "manual") {
-        val inFlight = activeGenerations.get()
-        if (inFlight > 0) {
-            Log.i(TAG, "unload(reason=$reason) refused: $inFlight generation(s) in flight")
-            return
-        }
+        loadMutex.withLock {
+            val inFlight = activeGenerations.get()
+            if (inFlight > 0) {
+                Log.i(TAG, "unload(reason=$reason) refused: $inFlight generation(s) in flight")
+                return
+            }
         val w = wrapper
         if (w == null) {
             isLoaded = false
@@ -562,6 +590,7 @@ class GenieXInferenceEngine private constructor(private val context: Context) {
         isLoaded = false
         lastActiveAt.set(0L)
         Log.i(TAG, "model UNLOADED (reason=$reason); native NPU handles released; history kept (${history.size} pairs)")
+        }
     }
 }
 

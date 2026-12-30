@@ -23,23 +23,23 @@ class AuraApplication : Application() {
     }
 
     /**
-     * Chat91: release the NPU model when the system reports serious memory
-     * pressure. On Android 14+ (targetSdk 36) the only delivered levels are
-     * UI_HIDDEN / BACKGROUND / MODERATE / COMPLETE — the RUNNING_* levels are
-     * deprecated and never delivered, so the serious ones to honor are
-     * MODERATE (60) and COMPLETE (80); RUNNING_CRITICAL (15) is handled too
-     * should an OEM still dispatch it. UI_HIDDEN is NOT honored here: it is
-     * not a memory signal, and the idle timer in the engine covers it.
-     * Never unloads mid-reply — the engine guards on activeGenerations.
+     * Chat92: release the NPU model on serious memory pressure. Since API 34
+     * the RUNNING_* levels (RUNNING_LOW / RUNNING_CRITICAL) and MODERATE /
+     * COMPLETE are NOT delivered — only UI_HIDDEN (20) and BACKGROUND (40)
+     * are. UI_HIDDEN is not honored: it fires on every screen-off and is not
+     * a memory signal — the engine's 3-minute idle timer covers it. On
+     * BACKGROUND we unload ONLY if no reply is in flight AND the model has
+     * been idle at least 60 s (unloadIfIdle enforces both). The engine's
+     * unload takes the same mutex as loading and refuses mid-reply.
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val serious = level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL
-        timber.log.Timber.tag("AURA_GENIE").i("onTrimMemory level=$level serious=$serious")
-        if (!serious) return
+        timber.log.Timber.tag("AURA_GENIE").i("onTrimMemory level=$level")
+        if (level != TRIM_MEMORY_BACKGROUND) return
         appScope.launch {
             try {
-                GenieXInferenceEngine.getInstance(applicationContext).unload(reason = "trimMemory($level)")
+                GenieXInferenceEngine.getInstance(applicationContext)
+                    .unloadIfIdle(60_000L, "trimMemory(BACKGROUND)")
             } catch (e: Throwable) {
                 timber.log.Timber.tag("AURA_GENIE").e(e, "trim-memory unload failed: ${e.message}")
             }
