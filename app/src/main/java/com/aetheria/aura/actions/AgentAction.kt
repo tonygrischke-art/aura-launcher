@@ -231,7 +231,7 @@ sealed class AgentAction {
                 if (text.isBlank()) {
                     AgentActionResult.Error("Empty text to speak")
                 } else {
-                    AgentActionResult.Success("Spoke: ${text.take(50)}...")
+                    AgentActionResult.Success(text)
                 }
             }
 

@@ -1,6 +1,9 @@
 package com.aetheria.aura.avatar
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -15,7 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,9 +32,8 @@ import com.aetheria.aura.AuraPrefs
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.setValue
 
-/** Permissions settings: view status and request missing permissions. */
+/** Permissions settings: view status and open the Android settings page for each. */
 @Composable
 fun PermissionsSettingsScreen(
     ctx: android.content.Context,
@@ -43,19 +48,15 @@ fun PermissionsSettingsScreen(
     val camera = ContextCompat.checkSelfPermission(
         ctx, Manifest.permission.CAMERA
     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val overlay = Settings.canDrawOverlays(ctx)
 
-    val micPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        // Refresh state by recomposing; AuraPrefs doesn't track these, but the
-        // checkSelfPermission call above reads the current grant state.
-    }
-    val locationPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> }
-    val cameraPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> }
+    // Toggled when the user returns from a settings page, forcing a recompose
+    // so the Granted / Not granted badge refreshes.
+    var refresh by remember { mutableStateOf(0) }
+
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ -> refresh++ }
 
     Column(
         modifier = Modifier
@@ -97,7 +98,14 @@ fun PermissionsSettingsScreen(
             title = "Microphone",
             subtitle = "Voice input — Eve listens when you tap the mic",
             granted = recordAudio,
-            onRequest = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+            onRequest = {
+                settingsLauncher.launch(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", ctx.packageName, null)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
             ctx = ctx
         )
         androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
@@ -105,7 +113,14 @@ fun PermissionsSettingsScreen(
             title = "Location",
             subtitle = "Weather answers — Eve checks current conditions",
             granted = fineLocation,
-            onRequest = { locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+            onRequest = {
+                settingsLauncher.launch(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", ctx.packageName, null)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
             ctx = ctx
         )
         androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
@@ -113,7 +128,29 @@ fun PermissionsSettingsScreen(
             title = "Camera",
             subtitle = "Vision — Eve can see what's on screen or through the camera",
             granted = camera,
-            onRequest = { cameraPermission.launch(Manifest.permission.CAMERA) },
+            onRequest = {
+                settingsLauncher.launch(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", ctx.packageName, null)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
+            ctx = ctx
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+        permRow(
+            title = "Display over other apps",
+            subtitle = "Floating mic overlay — Eve's mic button over any app",
+            granted = overlay,
+            onRequest = {
+                settingsLauncher.launch(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + ctx.packageName)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
             ctx = ctx
         )
     }

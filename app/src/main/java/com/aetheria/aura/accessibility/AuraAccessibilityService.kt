@@ -68,37 +68,56 @@ class AuraAccessibilityService : AccessibilityService() {
         Log.d(TAG, "Accessibility interrupt received - clearing pending operations")
     }
 
-    /**
-     * Publish the foreground app (plus a few raw text samples) to
-     * [com.aetheria.aura.ui.ScreenContextState] for the home screen's context
-     * chip. Never publishes Aura's own window, and never sends anything anywhere —
-     * it is local state only.
-     */
-    private fun publishScreenContext(event: AccessibilityEvent) {
-        try {
-            val pkg = event.packageName?.toString()
-            if (pkg.isNullOrBlank() || pkg == packageName) return
-            val pm = packageManager
-            val label = try {
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-            } catch (e: Exception) {
-                pkg
-            }
-            val samples = event.text
-                .mapNotNull { it?.toString() }
-                .filter { it.isNotBlank() }
-                .take(3)
-            com.aetheria.aura.ui.ScreenContextState.update(
-                com.aetheria.aura.ui.ScreenContext(
-                    packageName = pkg,
-                    appLabel = label,
-                    samples = samples
-                )
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "publishScreenContext failed: ${e.message}")
-        }
-    }
+    /** Packages whose windows are never the "real app" the user is in —
+      *  keyboards, system UI, IMEs, and accessibility overlays. When one of
+      *  these is foreground, we keep the last real app context instead of
+      *  showing "You're in: Samsung Keyboard". */
+     private val IGNORED_WINDOW_PACKAGES = setOf(
+         // Keyboards / IMEs
+         "com.samsung.android.onekey",
+         "com.samsung.android.inputmethod",
+         "com.sec.android.inputmethod",
+         "com.android.inputmethod.latin",
+         "com.google.android.inputmethod.latin",
+         "com.touchtype.swiftkey",
+         "com.adroid.ime",
+         // System UI / shell
+         "com.android.systemui",
+         "com.android.server.status",
+         // Accessibility / overlay services
+         "com.aetheria.aura",
+     )
+
+     /** Publish the foreground app (plus a few raw text samples) to
+      * [com.aetheria.aura.ui.ScreenContextState] for the home screen's context
+      * chip. Never publishes Aura's own window, never publishes keyboard or
+      * system-UI windows, and keeps the last real app context when an ignored
+      * window is foreground. Local state only — nothing leaves the device. */
+     private fun publishScreenContext(event: AccessibilityEvent) {
+         try {
+             val pkg = event.packageName?.toString()
+             if (pkg.isNullOrBlank() || pkg == packageName || pkg in IGNORED_WINDOW_PACKAGES) return
+             val pm = packageManager
+             val label = try {
+                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+             } catch (e: Exception) {
+                 pkg
+             }
+             val samples = event.text
+                 .mapNotNull { it?.toString() }
+                 .filter { it.isNotBlank() }
+                 .take(3)
+             com.aetheria.aura.ui.ScreenContextState.update(
+                 com.aetheria.aura.ui.ScreenContext(
+                     packageName = pkg,
+                     appLabel = label,
+                     samples = samples
+                 )
+             )
+         } catch (e: Exception) {
+             Log.w(TAG, "publishScreenContext failed: ${e.message}")
+         }
+     }
 
     /** Dump the current window tree as a JSON string.
      *  @return JSON array of node property maps, or null on failure

@@ -113,5 +113,14 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- Chat87: floating mic overlay over all apps. Started by the user from
+             Settings > Voice & Microphone; shows a draggable mic button that
+             listens via on-device SpeechRecognizer and routes through the same
+             command/chat path as typed input. -->
+        <service
+            android:name=".overlay.FloatingOrbService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
     </application>
 </manifest>
