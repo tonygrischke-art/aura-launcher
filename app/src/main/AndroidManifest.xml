@@ -122,5 +122,17 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Quick Settings tile: toggle Eve's floating orb. -->
+        <service
+            android:name=".overlay.OrbTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_dialog_info"
+            android:label="Eve Orb"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
     </application>
 </manifest>

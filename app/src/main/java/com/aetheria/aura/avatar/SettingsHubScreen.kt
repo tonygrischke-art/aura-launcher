@@ -1,6 +1,7 @@
 package com.aetheria.aura.avatar
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
+import com.aetheria.aura.ui.OrbTheme
+import com.aetheria.aura.ui.OrbTheme.orbGlow
 
 /**
  * Settings hub. Settings: Genie Probe, Persona, Voice, Memory, Web Search Key,
@@ -74,7 +77,7 @@ fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit, initialP
 
                 .fillMaxWidth()
 
-                .background(Color.Black)
+                .background(OrbTheme.Black)
 
                 .statusBarsPadding()
 
@@ -96,7 +99,7 @@ fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit, initialP
 
                     "←",
 
-                    color = AuraColors.Cyan,
+                    color = OrbTheme.Cyan,
 
                     fontSize = 22.sp,
 
@@ -254,9 +257,13 @@ private fun SettingRow(title: String, subtitle: String, onClick: () -> Unit) {
 
             .padding(vertical = 5.dp)
 
+            .orbGlow(RoundedCornerShape(16.dp), 12.dp)
+
             .clip(RoundedCornerShape(16.dp))
 
-            .background(Color(0x0AFFFFFF))
+            .background(OrbTheme.GlassFillSofter)
+
+            .border(1.dp, OrbTheme.GlassBorderSoft, RoundedCornerShape(16.dp))
 
             .clickable { onClick() }
 

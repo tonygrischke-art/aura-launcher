@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.BuildConfig
 import com.aetheria.aura.chat.ChatHistoryStore
+import com.aetheria.aura.ui.OrbTheme
+import com.aetheria.aura.ui.OrbTheme.orbGlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,8 +91,6 @@ data class ChatMessage(
     val isStats: Boolean = false
 )
 
-private val GlassBg = Color(0x0AFFFFFF)
-private val GlassBorder = Color(0x4738BDF8)
 
 private enum class DockIcon { PHONE, MESSAGE, GLOBE, CAMERA }
 
@@ -309,11 +309,11 @@ fun AuraHomeScreen(
                 Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.08f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.08f))
                     .clickable { onStop() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("stop", color = AuraColors.Amber.copy(alpha = 0.9f), fontSize = 12.sp)
+                Text("stop", color = OrbTheme.Amber.copy(alpha = 0.9f), fontSize = 12.sp)
             }
             Spacer(Modifier.size(6.dp))
             // Stage 2: action history — last executed commands to the clipboard.
@@ -321,7 +321,7 @@ fun AuraHomeScreen(
                 Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.06f))
                     .clickable {
                         val f = java.io.File(context.filesDir, "action_log.txt")
                         val text = if (f.exists()) f.readLines().takeLast(10)
@@ -336,7 +336,7 @@ fun AuraHomeScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("hist", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
+                Text("hist", color = OrbTheme.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
             }
             Spacer(Modifier.size(6.dp))
             // Stage 1: copy the last crash/error text to the clipboard.
@@ -344,7 +344,7 @@ fun AuraHomeScreen(
                 Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.06f))
                     .clickable {
                         val engine = com.aetheria.aura.geniex.GenieXInferenceEngine
                             .getInstance(context)
@@ -361,18 +361,18 @@ fun AuraHomeScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("log", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
+                Text("log", color = OrbTheme.Cyan.copy(alpha = 0.6f), fontSize = 12.sp)
             }
             Spacer(Modifier.size(6.dp))
             Box(
                 Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.1f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.1f))
                     .clickable { onGearClicked() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("⚙", color = AuraColors.Cyan, fontSize = 22.sp)
+                Text("⚙", color = OrbTheme.Cyan, fontSize = 22.sp)
             }
         }
 
@@ -395,24 +395,24 @@ fun AuraHomeScreen(
                 Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.06f))
                     .clickable { onOpenChats() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("chats", color = AuraColors.Cyan.copy(alpha = 0.6f), fontSize = 11.sp)
+                Text("chats", color = OrbTheme.Cyan.copy(alpha = 0.6f), fontSize = 11.sp)
             }
             Spacer(Modifier.size(6.dp))
             Box(
                 Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AuraColors.Cyan.copy(alpha = 0.06f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.06f))
                     .clickable { onToggleMinimize() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     if (chatMinimized) "▴" else "▾",
-                    color = AuraColors.Cyan.copy(alpha = 0.8f),
+                    color = OrbTheme.Cyan.copy(alpha = 0.8f),
                     fontSize = 15.sp
                 )
             }
@@ -427,8 +427,8 @@ fun AuraHomeScreen(
                     .fillMaxWidth()
                     .padding(end = 54.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                    .background(OrbTheme.GlassFillSofter)
+                    .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(12.dp))
                     .clickable { onScreenContextClick() }
                     .padding(start = 14.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -437,7 +437,7 @@ fun AuraHomeScreen(
                     Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(AuraColors.Mint)
+                        .background(OrbTheme.Mint)
                 )
                 Spacer(Modifier.size(9.dp))
                 Text(
@@ -449,7 +449,7 @@ fun AuraHomeScreen(
                 )
                 Text(
                     "what's here?",
-                    color = AuraColors.Cyan.copy(alpha = 0.7f),
+                    color = OrbTheme.Cyan.copy(alpha = 0.7f),
                     fontSize = 11.sp
                 )
             }
@@ -464,8 +464,8 @@ fun AuraHomeScreen(
                     .fillMaxWidth()
                     .padding(end = 54.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                    .background(OrbTheme.GlassFillSofter)
+                    .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(16.dp))
                     .clickable { briefExpanded = !briefExpanded }
                     .padding(horizontal = 18.dp, vertical = 13.dp)
             ) {
@@ -477,7 +477,7 @@ fun AuraHomeScreen(
                         Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(AuraColors.Cyan)
+                            .background(OrbTheme.Cyan)
                     )
                     Spacer(Modifier.size(9.dp))
                     Text(
@@ -504,7 +504,7 @@ fun AuraHomeScreen(
                                 Modifier.padding(vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("●", color = AuraColors.Cyan, fontSize = 8.sp)
+                                Text("●", color = OrbTheme.Cyan, fontSize = 8.sp)
                                 Spacer(Modifier.size(8.dp))
                                 Text(
                                     item,
@@ -541,15 +541,15 @@ fun AuraHomeScreen(
                             .fillMaxWidth()
                             .padding(bottom = 4.dp, end = 56.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xF014181F))
-                            .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                            .background(OrbTheme.GlassPanelStrong)
+                            .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(16.dp))
                             .clickable { onToggleMinimize() }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             if (chatMinimized) "▴" else "▾",
-                            color = AuraColors.Cyan,
+                            color = OrbTheme.Cyan,
                             fontSize = 13.sp
                         )
                         Spacer(Modifier.size(8.dp))
@@ -605,7 +605,7 @@ fun AuraHomeScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(
-                                                if (m.fromUser) Color(0xFF123A44) else Color(0xFF14181F)
+                                                if (m.fromUser) OrbTheme.GlassBubbleUser else OrbTheme.GlassBubbleEve
                                             )
                                             .padding(12.dp)
                                     )
@@ -627,10 +627,10 @@ fun AuraHomeScreen(
                     fontSize = 11.5.sp,
                     letterSpacing = 0.06.sp,
                     color = when (mood) {
-                        AuraMood.THINKING -> Color(0xAA9DC5FF)
-                        AuraMood.SEEING -> Color(0xD600F5D4)
+                        AuraMood.THINKING -> Color(0xAA5AD0FF)
+                        AuraMood.SEEING -> Color(0xD698FFCE)
                         AuraMood.SLEEPING -> Color(0xAAF59E0B)
-                        else -> Color(0xBD38BDF8)
+                        else -> Color(0xBD7CE8FF)
                     }
                 )
             }
@@ -678,9 +678,10 @@ fun AuraHomeScreen(
         Row(
             Modifier
                 .fillMaxWidth()
+                .orbGlow(RoundedCornerShape(24.dp), 22.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0x0712181F))
-                .border(1.dp, Color(0x1438BDBF), RoundedCornerShape(24.dp))
+                .background(OrbTheme.GlassPanelSoft)
+                .border(1.dp, OrbTheme.BorderAccentSoft, RoundedCornerShape(24.dp))
                 .padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -692,7 +693,7 @@ fun AuraHomeScreen(
                     .onFocusChanged { onFocusChange(it.isFocused) },
                 singleLine = true,
                 textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                cursorBrush = SolidColor(AuraColors.Cyan),
+                cursorBrush = SolidColor(OrbTheme.Cyan),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSubmit() }),
                 decorationBox = { inner ->
@@ -712,7 +713,7 @@ fun AuraHomeScreen(
                 Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(AuraColors.Cyan.copy(alpha = 0.18f))
+                    .background(OrbTheme.Cyan.copy(alpha = 0.18f))
                     .clickable { if (input.isBlank()) onMic() else onSubmit() },
                 contentAlignment = Alignment.Center
             ) {
@@ -779,7 +780,7 @@ fun AuraHomeScreen(
                 "Edit",
                 modifier = Modifier.clickable { editingIndex = slots.size }
             ) {
-                Text("+", color = AuraColors.Cyan, fontSize = 18.sp)
+                Text("+", color = OrbTheme.Cyan, fontSize = 18.sp)
             }
         }
         }
@@ -875,8 +876,9 @@ fun AuraHomeScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .fillMaxHeight(0.94f)
+                    .orbGlow(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), 26.dp)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(Color(0xFF0B0F14))
+                    .background(OrbTheme.GlassPanelSolid)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 // drag handle
@@ -898,7 +900,7 @@ fun AuraHomeScreen(
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x14FFFFFF))
+                            .background(OrbTheme.GlassFillSoft)
                             .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
                         BasicTextField(
@@ -906,7 +908,7 @@ fun AuraHomeScreen(
                             onValueChange = { drawerSearch = it },
                             singleLine = true,
                             textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                            cursorBrush = SolidColor(AuraColors.Cyan),
+                            cursorBrush = SolidColor(OrbTheme.Cyan),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = {
                                 entries.firstOrNull()?.let { launchApp(it.second, it.third) }
@@ -931,7 +933,7 @@ fun AuraHomeScreen(
                     Text(
                         "Missing Icons (${missing.size})",
                         color = if (missing.isEmpty()) Color.White.copy(alpha = 0.35f)
-                        else AuraColors.Amber.copy(alpha = 0.9f),
+                        else OrbTheme.Amber.copy(alpha = 0.9f),
                         fontSize = 11.sp,
                         maxLines = 1,
                         modifier = Modifier
@@ -970,7 +972,7 @@ fun AuraHomeScreen(
                                     Modifier
                                         .size(48.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(GlassBg)
+                                        .background(OrbTheme.GlassFillSofter)
                                         .clickable { launchApp(app.second, app.third) },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1017,7 +1019,7 @@ fun AuraHomeScreen(
                                                     Modifier
                                                         .size(52.dp)
                                                         .clip(RoundedCornerShape(14.dp))
-                                                        .background(GlassBg)
+                                                        .background(OrbTheme.GlassFillSofter)
                                                         .pointerInput(app.second) {
                                                             detectTapGestures(
                                                                 onTap = { launchApp(app.second, app.third) },
@@ -1080,7 +1082,7 @@ fun AuraHomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF0B0F14))
+                        .background(OrbTheme.GlassPanelSolid)
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
                     Text(
@@ -1144,7 +1146,7 @@ fun AuraHomeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF0B0F14))
+                        .background(OrbTheme.GlassPanelSolid)
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
                     Text(
@@ -1196,7 +1198,7 @@ fun AuraHomeScreen(
                         .fillMaxWidth()
                         .fillMaxHeight(0.7f)
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF0B0F14))
+                        .background(OrbTheme.GlassPanelSolid)
                         .padding(horizontal = 18.dp, vertical = 16.dp)
                 ) {
                     Text(
@@ -1214,7 +1216,7 @@ fun AuraHomeScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Copy List",
-                        color = AuraColors.Cyan,
+                        color = OrbTheme.Cyan,
                         fontSize = 13.sp,
                         modifier = Modifier
                             .clickable {
@@ -1301,7 +1303,7 @@ fun AuraHomeScreen(
                     .fillMaxWidth()
                     .fillMaxHeight(0.85f)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(Color(0xF00B0F14))
+                    .background(OrbTheme.GlassPanelStrong)
                     .clickable(enabled = false) {}
                     .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
@@ -1317,7 +1319,7 @@ fun AuraHomeScreen(
                     )
                     if (!isAppend && slots.size > 1) {
                         Text(
-                            "▲", color = AuraColors.Cyan, fontSize = 16.sp,
+                            "▲", color = OrbTheme.Cyan, fontSize = 16.sp,
                             modifier = Modifier
                                 .clickable {
                                     if (editing > 0) {
@@ -1332,7 +1334,7 @@ fun AuraHomeScreen(
                                 .padding(8.dp)
                         )
                         Text(
-                            "▼", color = AuraColors.Cyan, fontSize = 16.sp,
+                            "▼", color = OrbTheme.Cyan, fontSize = 16.sp,
                             modifier = Modifier
                                 .clickable {
                                     if (editing < slots.size - 1) {
@@ -1349,7 +1351,7 @@ fun AuraHomeScreen(
                     }
                     if (!isAppend) {
                         Text(
-                            "Clear", color = AuraColors.Amber, fontSize = 13.sp,
+                            "Clear", color = OrbTheme.Amber, fontSize = 13.sp,
                             modifier = Modifier
                                 .clickable {
                                     persistSlots(slots.filterIndexed { i, _ -> i != editing })
@@ -1371,7 +1373,7 @@ fun AuraHomeScreen(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x14FFFFFF))
+                        .background(OrbTheme.GlassFillSoft)
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     BasicTextField(
@@ -1379,7 +1381,7 @@ fun AuraHomeScreen(
                         onValueChange = { slotSearch = it },
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                        cursorBrush = SolidColor(AuraColors.Cyan),
+                        cursorBrush = SolidColor(OrbTheme.Cyan),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
                             if (slotSearch.isEmpty()) {
@@ -1408,12 +1410,12 @@ fun AuraHomeScreen(
                     SidebarStore.builtinActions.forEach { action ->
                         Text(
                             action.label,
-                            color = AuraColors.Cyan,
+                            color = OrbTheme.Cyan,
                             fontSize = 12.sp,
                             maxLines = 1,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(GlassBg)
+                                .background(OrbTheme.GlassFillSofter)
                                 .clickable { assignSlot(action.copy(label = action.label.take(12))) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
@@ -1493,8 +1495,8 @@ private fun AppIcon(label: String, packageName: String) {
             Modifier
                 .size(52.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(GlassBg)
-                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(14.dp)),
+                .background(OrbTheme.GlassFillSofter)
+                .border(1.dp, OrbTheme.BorderSubtle, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1525,14 +1527,14 @@ private fun SidebarTile(
             .padding(vertical = 3.dp)
             .width(46.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(GlassBg)
-            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp)),
+            .background(OrbTheme.GlassFillSofter)
+            .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(14.dp)),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { glyph() }
         Text(
             label,
-            color = AuraColors.Cyan.copy(alpha = 0.85f),
+            color = OrbTheme.Cyan.copy(alpha = 0.85f),
             fontSize = 9.sp,
             maxLines = 1,
             modifier = Modifier.padding(bottom = 5.dp)
@@ -1568,27 +1570,27 @@ private fun RailSlot(slot: SidebarSlot, onTap: () -> Unit, onLongPress: () -> Un
 private fun SlotGlyph(slot: SidebarSlot) {
     when {
         slot.id == "phone" -> Canvas(Modifier.size(22.dp)) {
-            drawDockIcon(DockIcon.PHONE, AuraColors.Cyan)
+            drawDockIcon(DockIcon.PHONE, OrbTheme.Cyan)
         }
         slot.id == "text" -> Canvas(Modifier.size(22.dp)) {
-            drawDockIcon(DockIcon.MESSAGE, AuraColors.Cyan)
+            drawDockIcon(DockIcon.MESSAGE, OrbTheme.Cyan)
         }
         slot.id == "web" -> Canvas(Modifier.size(22.dp)) {
-            drawDockIcon(DockIcon.GLOBE, AuraColors.Cyan)
+            drawDockIcon(DockIcon.GLOBE, OrbTheme.Cyan)
         }
         slot.id == "camera" -> Canvas(Modifier.size(22.dp)) {
-            drawDockIcon(DockIcon.CAMERA, AuraColors.Cyan)
+            drawDockIcon(DockIcon.CAMERA, OrbTheme.Cyan)
         }
         slot.actionId == SidebarSlot.ACTION_NEW_CHAT ->
-            Text("✎", color = AuraColors.Cyan, fontSize = 15.sp)
+            Text("✎", color = OrbTheme.Cyan, fontSize = 15.sp)
         slot.actionId == SidebarSlot.ACTION_CHATS ->
-            Text("☰", color = AuraColors.Cyan, fontSize = 15.sp)
+            Text("☰", color = OrbTheme.Cyan, fontSize = 15.sp)
         slot.actionId == SidebarSlot.ACTION_VOICE -> CommandIcon(sendMode = false)
         slot.actionId == SidebarSlot.ACTION_TERMUX || slot.id == "termux" ->
-            Text(">_", color = AuraColors.Cyan, fontSize = 15.sp)
+            Text(">_", color = OrbTheme.Cyan, fontSize = 15.sp)
         slot.kind == SidebarSlot.KIND_APP -> Text(
             slot.label.take(1).uppercase(),
-            color = AuraColors.Cyan,
+            color = OrbTheme.Cyan,
             fontSize = 16.sp
         )
     }
@@ -1622,7 +1624,7 @@ fun ChatsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "←", color = AuraColors.Cyan, fontSize = 20.sp,
+                    "←", color = OrbTheme.Cyan, fontSize = 20.sp,
                     modifier = Modifier
                         .clickable { onBack() }
                         .padding(end = 14.dp)
@@ -1638,13 +1640,13 @@ fun ChatsScreen(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(GlassBg)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                    .background(OrbTheme.GlassFillSofter)
+                    .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(14.dp))
                     .clickable { onNew() }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("+", color = AuraColors.Cyan, fontSize = 18.sp)
+                Text("+", color = OrbTheme.Cyan, fontSize = 18.sp)
                 Spacer(Modifier.size(10.dp))
                 Text(
                     "New chat",
@@ -1667,8 +1669,8 @@ fun ChatsScreen(
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(GlassBg)
-                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                            .background(OrbTheme.GlassFillSofter)
+                            .border(1.dp, OrbTheme.GlassBorder, RoundedCornerShape(14.dp))
                             .clickable { onOpen(c.id) }
                             .padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1714,7 +1716,7 @@ private fun CommandIcon(sendMode: Boolean) {
     Canvas(Modifier.size(22.dp)) {
         val w = size.width
         val h = size.height
-        val col = AuraColors.Cyan
+        val col = OrbTheme.Cyan
         val sw = 2.dp.toPx()
         if (sendMode) {
             drawLine(col, Offset(w * 0.5f, h * 0.85f), Offset(w * 0.5f, h * 0.15f), sw, StrokeCap.Round)

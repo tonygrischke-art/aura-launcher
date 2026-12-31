@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aetheria.aura.AuraPrefs
+import com.aetheria.aura.ui.OrbTheme
+import com.aetheria.aura.ui.OrbTheme.orbGlow
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
@@ -67,7 +70,7 @@ fun PermissionsSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(OrbTheme.Black)
             .padding(horizontal = 20.dp)
     ) {
         Row(
@@ -76,7 +79,7 @@ fun PermissionsSettingsScreen(
         ) {
             Text(
                 "←",
-                color = AuraColors.Cyan,
+                color = OrbTheme.Cyan,
                 fontSize = 22.sp,
                 modifier = Modifier
                     .size(40.dp)
@@ -175,7 +178,9 @@ private fun permRow(
             .fillMaxWidth()
             .padding(vertical = 5.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x0AFFFFFF))
+            .orbGlow(RoundedCornerShape(16.dp), 12.dp)
+            .background(OrbTheme.GlassFillSofter)
+            .border(1.dp, OrbTheme.GlassBorderSoft, RoundedCornerShape(16.dp))
             .clickable { onRequest() }
             .padding(horizontal = 18.dp, vertical = 15.dp)
     ) {
@@ -195,7 +200,7 @@ private fun permRow(
         }
         Text(
             text = if (granted) "Granted" else "Not granted",
-            color = if (granted) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.5f)
+            color = if (granted) OrbTheme.CyanDeep else Color.White.copy(alpha = 0.5f)
         )
     }
 }
