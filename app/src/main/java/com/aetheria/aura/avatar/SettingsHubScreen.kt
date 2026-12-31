@@ -56,6 +56,7 @@ fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit, initialP
         "persona" -> PersonaSettingsScreen(ctx = ctx, onBack = { page = "hub" })
 
         "voice" -> VoiceSettingsScreen(ctx = ctx, onBack = { page = "hub" })
+        "orb" -> FloatingOrbSettingsScreen(ctx = ctx, onBack = { page = "hub" })
 
         "memory" -> MemorySettingsScreen(ctx = ctx, onBack = { page = "hub" })
 
@@ -162,6 +163,16 @@ fun SettingsHubScreen(ctx: android.content.Context, onBack: () -> Unit, initialP
                 subtitle = "Hands-free voice input. Tap the mic to speak."
 
             ) { page = "voice" }
+
+            Spacer(Modifier.height(16.dp))
+
+            SettingRow(
+
+                title = "Floating orb",
+
+                subtitle = "Eve's orb visible over any app. On by default."
+
+            ) { page = "orb" }
 
             Spacer(Modifier.height(16.dp))
 

@@ -98,6 +98,7 @@ class FloatingOrbService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        orbView = OrbView(this)
         screenOn = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -127,9 +128,11 @@ class FloatingOrbService : Service() {
         } catch (_: IllegalArgumentException) {
             // Not registered (e.g. onCreate never ran).
         }
-        if (::orbView.isInitialized) orbView.stopAnimation()
-        if (orbView.parent != null) {
-            windowManager.removeView(orbView)
+        if (::orbView.isInitialized) {
+            orbView.stopAnimation()
+            if (orbView.parent != null) {
+                windowManager.removeView(orbView)
+            }
         }
         super.onDestroy()
     }

@@ -132,6 +132,14 @@ object AuraPrefs {
             p.edit().putString(KEY_AUTONOMY_LEVEL, value).apply()
         }
 
+    /** Whether the floating orb is enabled. Default true. */
+    var orbEnabled: Boolean
+        get() = prefs?.getBoolean(KEY_ORB_ENABLED, true) ?: true
+        set(value) {
+            val p = prefs ?: return
+            p.edit().putBoolean(KEY_ORB_ENABLED, value).apply()
+        }
+
     /** Whether Shizuku is configured/available. Default false. */
     var shizukuEnabled: Boolean
         get() = prefs?.getBoolean(KEY_SHIZUKU_ENABLED, false) ?: false
@@ -147,6 +155,7 @@ object AuraPrefs {
     private const val KEY_WEB_SEARCH_KEY_ENC = "web_search_key_enc"
     private const val KEY_AUTONOMY_LEVEL = "autonomy_level"
     private const val KEY_SHIZUKU_ENABLED = "shizuku_enabled"
+    private const val KEY_ORB_ENABLED = "orb_enabled"
 
     private var prefs: SharedPreferences? = null
 }

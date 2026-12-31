@@ -21,6 +21,7 @@ import com.aetheria.aura.avatar.AuraHomeScreen
 import com.aetheria.aura.avatar.ChatsScreen
 import com.aetheria.aura.avatar.AuraMood
 import com.aetheria.aura.avatar.SettingsHubScreen
+import com.aetheria.aura.overlay.FloatingOrbService
 import com.aetheria.aura.chat.ChatHistoryStore
 import com.aetheria.aura.chat.ChatViewModel
 import com.aetheria.aura.geniex.GenieXInferenceEngine
@@ -113,6 +114,18 @@ class MainActivity : ComponentActivity() {
                     if (vm.currentConversationId() == null) {
                         val recent = vm.conversations().firstOrNull()
                         if (recent != null) openChat(recent.id)
+                    }
+                }
+                // Chat96: start the floating orb from the foreground when the user
+                // enabled it (default ON) AND "Display over other apps" is granted.
+                LaunchedEffect(Unit) {
+                    if (AuraPrefs.orbEnabled &&
+                        android.provider.Settings.canDrawOverlays(this@MainActivity) &&
+                        !FloatingOrbService.isRunning
+                    ) {
+                        startForegroundService(
+                            android.content.Intent(this@MainActivity, FloatingOrbService::class.java)
+                        )
                     }
                 }
                 val screenContext by com.aetheria.aura.ui.ScreenContextState.current
