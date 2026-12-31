@@ -11,8 +11,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.SweepGradient
+import android.graphics.BlendMode
+import android.graphics.Matrix
 import android.os.Handler
 import android.os.IBinder
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
+import java.lang.Math.PI
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
@@ -29,7 +38,8 @@ import android.widget.Toast
 import com.aetheria.aura.CommandRouter
 import com.aetheria.aura.RoutedCommand
 import com.aetheria.aura.accessibility.AuraAccessibilityService
-import kotlin.math.min
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * FloatingOrbService — a persistent, system-wide floating orb overlay for Eve.
@@ -49,6 +59,11 @@ class FloatingOrbService : Service() {
         const val NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "aura_orb_channel"
         const val CHANNEL_NAME = "Eve Orb"
+        const val ORB_SIZE = 120          // dp, diameter of the bubble (panel 1)
+        const val ORB_PADDING = 12        // dp, window padding so the glow never clips
+        const val ORB_EDGE = 8            // dp, inset from the right edge
+        const val IDLE_ALPHA = 0.4f       // collapsed/idle opacity
+        const val TOUCH_ALPHA = 1f        // full opacity while touched
         var isRunning: Boolean = false
             private set
     }
@@ -58,27 +73,42 @@ class FloatingOrbService : Service() {
     private lateinit var deckView: FrameLayout
     private var deckParams: WindowManager.LayoutParams? = null
     private var params: WindowManager.LayoutParams? = null
-    private var pulseHandler: Handler? = null
-    private var pulseRunnable: Runnable? = null
     private var listening = false
     private var deckShowing = false
 
-    // Panel 1: subtle continuous NPU/voice-state pulse while the orb is collapsed/idle.
-    private var idleAngle = 0f
-    private var idleHandler: Handler? = null
-    private var idleRunnable: Runnable? = null
-
-    // Drag state (Float)
-    private var initialX = 0f
-    private var initialY = 0f
-    private var initialTouchX = 0f
-    private var initialTouchY = 0f
+    // Screen state: the orb stops animating while the screen is off.
+    private var screenOn: Boolean = true
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    if (::orbView.isInitialized) orbView.stopAnimation()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    if (::orbView.isInitialized) orbView.startAnimation()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        screenOn = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenStateReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(screenStateReceiver, filter)
+        }
         isRunning = true
         startForeground(NOTIFICATION_ID, buildNotification())
         Log.i(TAG, "FloatingOrbService created")
@@ -91,9 +121,13 @@ class FloatingOrbService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        stopPulse()
-        stopIdlePulse()
         removeDeck()
+        try {
+            unregisterReceiver(screenStateReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Not registered (e.g. onCreate never ran).
+        }
+        if (::orbView.isInitialized) orbView.stopAnimation()
         if (orbView.parent != null) {
             windowManager.removeView(orbView)
         }
@@ -134,16 +168,22 @@ class FloatingOrbService : Service() {
     private fun addOrb() {
         if (::orbView.isInitialized && orbView.parent != null) return
         params = buildOverlayParams()
-        // Panel 1: collapsed idle orb — edge-docked on the right at ~57% screen height.
+        // Panel 1: fully on screen, right side, 8dp from the edge, center at 50% screen height.
+        val dp = resources.displayMetrics.density
+        val diameter = (ORB_SIZE * dp).toInt()
+        val padPx = (ORB_PADDING * dp).toInt()
+        val edgePx = (ORB_EDGE * dp).toInt()
         val display = windowManager.defaultDisplay
         val width = display.width
         val height = display.height
         params?.let { p ->
-            p.x = width - 104
-            p.y = (height * 0.57f).toInt() - 52
-            startIdlePulse()
+            p.width = diameter + 2 * padPx
+            p.height = diameter + 2 * padPx
+            p.x = width - edgePx - diameter - padPx
+            p.y = height / 2 - (diameter + 2 * padPx) / 2
+            orbView.startAnimation()
             windowManager.addView(orbView, p)
-            Log.i(TAG, "orb overlay added at (${p.x}, ${p.y})")
+            Log.i(TAG, "orb overlay added at (${p.x}, ${p.y}) size=${p.width}")
         }
     }
 
@@ -172,153 +212,226 @@ class FloatingOrbService : Service() {
         return AuraAccessibilityService.instance != null
     }
 
-    /** Orb view: circular, draggable, edge-snapping, pulses when listening. */
+    /**
+     * Panel 1 (Chat95): collapsed idle orb — a see-through soap bubble with a living
+     * ribbon of light inside. 120dp diameter, breathing 0.97..1.03 over 3.2s, 40% idle
+     * opacity (100% while touched, back to 40% 2s after release). No solid fill, no
+     * dark core, no icon, no hard shadow. Right side, 8dp from the edge, center at 50%
+     * of screen height. No deck, no quick ring (scope: panel 1 only).
+     */
     private inner class OrbView(context: Context) : View(context) {
-        private val paint = Paint().apply {
-            isAntiAlias = true
-            style = Paint.Style.FILL
-        }
-        private val ringPaint = Paint().apply {
+        private val dp = resources.displayMetrics.density
+        private val radius = ORB_SIZE / 2f * dp          // 60dp
+        private val pad = ORB_PADDING * dp               // 12dp, halo fades out here
+        private val dimPx = ((ORB_SIZE + 2 * ORB_PADDING) * dp).toInt()
+
+        // Reused draw objects (nothing allocated per frame except through these).
+        private val haloPaint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
+        private val shellPaint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
+        private val rimPaint = Paint().apply {
             isAntiAlias = true
             style = Paint.Style.STROKE
-            strokeWidth = 6f
+            strokeWidth = 1f * dp                        // 1dp white ring ~50%, smooth/even
+            color = Color.argb(128, 255, 255, 255)
         }
-        private val accent: Int = 0xFF7CE8FF.toInt()   // Iris Glow
-        private val halo: Int = 0xFFC084FC.toInt()     // Violet Halo
-        private var angle = 0f
+        private val fillPaint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
+        private val glowPaint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 4f * dp                        // glowing 2-4dp strokes
+        }
+        private val corePaint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 2.2f * dp
+        }
+        private val bloomPaint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
+        private val bloomMatrix = Matrix()
+        private val ribbonPath = Path()
+        private var haloShader: RadialGradient? = null
+        private var sweepShader: SweepGradient? = null
+        private var bloomShader: RadialGradient? = null
 
-        var listening: Boolean = false
-            set(value) {
-                field = value
-                if (value) startPulse() else stopPulse()
-                invalidate()
-            }
+        private var animTime = 0f
+        private var animating = true
+        private val animFrame = Runnable {
+            animTime += 16f                              // ~one vsync frame
+            invalidate()
+        }
+        private var fadeIdle: Runnable? = null
 
         init {
-            setOnTouchListener(android.view.View.OnTouchListener { _, event ->
-                onOrbTouch(event)
-                true
-            })
-            setOnLongClickListener {
-                showQuickRing()
-                true
-            }
-        }
-
-        private fun onOrbTouch(event: MotionEvent) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = (params?.x ?: 0).toFloat()
-                    initialY = (params?.y ?: 0).toFloat()
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params?.let { p ->
-                        p.x = (initialX + event.rawX - initialTouchX).toInt()
-                        p.y = (initialY + event.rawY - initialTouchY).toInt()
-                        windowManager.updateViewLayout(this@OrbView, p)
+            alpha = IDLE_ALPHA
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        fadeIdle?.let { removeCallbacks(it) }
+                        alpha = TOUCH_ALPHA              // 100% while touched
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        fadeIdle?.let { removeCallbacks(it) }
+                        fadeIdle = Runnable { alpha = IDLE_ALPHA }.also { postDelayed(it, 2000L) }
                     }
                 }
-                MotionEvent.ACTION_UP -> {
-                    val dx = kotlin.math.abs(event.rawX - initialTouchX)
-                    val dy = kotlin.math.abs(event.rawY - initialTouchY)
-                    if (dx < 24f && dy < 24f) {
-                        toggleDeck()
-                    } else {
-                        snapToEdge()
-                    }
-                }
+                true
             }
         }
 
-        private fun snapToEdge() {
-            val display = windowManager.defaultDisplay
-            val width = display.width
-            val orbW = orbView.width
-            val cx = (initialX + (params?.width ?: orbW).toFloat()) / 2f
-            params?.let { p ->
-                p.x = if (cx < width / 2f) 0 else width - orbW
-                windowManager.updateViewLayout(this@OrbView, p)
-            }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(dimPx, dimPx)
         }
 
-        fun startPulse() {
-            stopPulse()
-            pulseHandler = Handler(Looper.getMainLooper())
-            pulseRunnable = object : Runnable {
-                override fun run() {
-                    angle = (angle + 12f) % 360f
-                    invalidate()
-                    pulseHandler?.postDelayed(this, 20L)
-                }
-            }
-            pulseRunnable?.let { pulseHandler?.post(it) }
-        }
-
-        fun stopPulse() {
-            pulseHandler?.removeCallbacks(pulseRunnable ?: return)
-            pulseRunnable = null
-            pulseHandler = null
-            angle = 0f
+        fun startAnimation() {
+            if (animating) return
+            animating = true
+            removeCallbacks(animFrame)
             invalidate()
+        }
+
+        fun stopAnimation() {
+            animating = false
+            removeCallbacks(animFrame)
+            invalidate()
+        }
+
+        /** One closed wavy loop: 4-5 soft, uneven lobes (rippling petal outline). */
+        private fun makeRibbonPath(cx: Float, cy: Float, baseR: Float, lobes: Int, amp: Float, phase: Float) {
+            ribbonPath.reset()
+            val steps = 72
+            for (i in 0..steps) {
+                val theta = i * (2.0 * PI / steps)
+                val rT = (baseR + amp * (
+                    0.55f * sin(lobes * theta + phase) +
+                        0.30f * sin((lobes + 1) * theta + phase * 1.6f) +
+                        0.15f * cos((lobes - 1) * theta + phase * 0.7f)
+                    )).toFloat()
+                val x = (cx + rT * cos(theta)).toFloat()
+                val y = (cy + rT * sin(theta)).toFloat()
+                if (i == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
+            }
+            ribbonPath.close()
+        }
+
+        private fun drawRibbon(canvas: Canvas, cx: Float, cy: Float, baseR: Float, lobes: Int, amp: Float, phase: Float) {
+            makeRibbonPath(cx, cy, baseR, lobes, amp, phase)
+            // Faint translucent fill
+            fillPaint.shader = sweepShader
+            fillPaint.alpha = 46
+            fillPaint.blendMode = null
+            canvas.drawPath(ribbonPath, fillPaint)
+            // Glowing outer stroke (additive)
+            glowPaint.shader = sweepShader
+            glowPaint.alpha = 100
+            glowPaint.blendMode = BlendMode.PLUS
+            canvas.drawPath(ribbonPath, glowPaint)
+            // Bright additive core stroke
+            corePaint.shader = sweepShader
+            corePaint.alpha = 235
+            corePaint.blendMode = BlendMode.PLUS
+            canvas.drawPath(ribbonPath, corePaint)
+            fillPaint.shader = null
+            glowPaint.shader = null
+            corePaint.shader = null
+            glowPaint.blendMode = null
+            corePaint.blendMode = null
         }
 
         override fun onDraw(canvas: Canvas) {
             val cx = width / 2f
             val cy = height / 2f
-            val baseR = min(width.toFloat(), height.toFloat()) * 0.38f
+            val t = animTime
 
-            // Outer iridescent halo ring (pulses when listening)
-            val haloR = baseR * 1.5f + (if (listening) 6f * kotlin.math.sin(angle * kotlin.math.PI / 180f).toFloat() else 0f)
-            ringPaint.color = halo
-            ringPaint.setAlpha(if (listening) 120 else (70f + 18f * kotlin.math.sin(idleAngle * 3.141592653589793f / 180f)).toInt().coerceIn(0, 255))
-            ringPaint.strokeWidth = 8f
-            canvas.drawCircle(cx, cy, haloR, ringPaint)
+            // Breathing scale 0.97..1.03 over 3.2s; the shell stays geometrically still.
+            val breath = 1f + 0.03f * sin((t / 3200f) * 2.0 * PI).toFloat()
+            canvas.save()
+            canvas.scale(breath, breath, cx, cy)
 
-            // Primary glow ring
-            ringPaint.color = accent
-            ringPaint.setAlpha(if (listening) 255 else 160)
-            ringPaint.strokeWidth = 4f
-            canvas.drawCircle(cx, cy, baseR * 1.25f, ringPaint)
+            // 1. Halo — soft pale blue-white glow, fading over the 12dp padding
+            if (haloShader == null) {
+                haloShader = RadialGradient(
+                    cx, cy, radius + pad,
+                    intArrayOf(
+                        Color.argb(170, 234, 248, 255),
+                        Color.argb(64, 214, 236, 252),
+                        Color.argb(0, 214, 236, 252)
+                    ),
+                    floatArrayOf(0f, 0.78f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            haloPaint.shader = haloShader
+            canvas.drawCircle(cx, cy, radius + pad, haloPaint)
 
-            // Orb body — ~40% idle opacity with subtle NPU/voice state pulse (panel 1).
-            val idleScale = 1f + 0.05f * kotlin.math.sin(idleAngle * 3.141592653589793f / 180f)
-            paint.color = if (listening) accent else 0x667CE8FF.toInt()
-            canvas.drawCircle(cx, cy, if (listening) baseR else baseR * idleScale, paint)
+            // 2. Glass shell — white circle at ~10%
+            shellPaint.color = Color.argb(26, 255, 255, 255)
+            canvas.drawCircle(cx, cy, radius, shellPaint)
 
-            // Center mic dot
-            paint.color = 0xFFFFFFFF.toInt()
-            canvas.drawCircle(cx, cy, baseR * 0.28f, paint)
-        }
-    }
+            // 3. Shell rim — 1dp white ring at ~50%
+            canvas.drawCircle(cx, cy, radius - 0.5f * dp, rimPaint)
 
-    private fun startPulse() {
-        orbView.listening = true
-    }
+            // 4./5. Ribbons — 3 overlapping closed wavy loops at ~75% of the diameter
+            val ribbonR = radius * 0.75f
+            val amp = ribbonR * 0.24f
+            if (sweepShader == null) {
+                // Sweep clockwise from 3 o'clock: right magenta -> bottom aqua/cyan ->
+                // lower-left mint -> left aqua -> top violet -> upper-right magenta-pink.
+                sweepShader = SweepGradient(
+                    cx, cy,
+                    intArrayOf(
+                        Color.parseColor("#FF4DC4"),
+                        Color.parseColor("#F06292"),
+                        Color.parseColor("#00E5FF"),
+                        Color.parseColor("#98FFCE"),
+                        Color.parseColor("#40E0D0"),
+                        Color.parseColor("#5AD0FF"),
+                        Color.parseColor("#B388FF"),
+                        Color.parseColor("#FF4DC4"),
+                        Color.parseColor("#FF4DC4")
+                    ),
+                    floatArrayOf(0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f)
+                )
+            }
+            // Ripple speeds: A 4.2s forward, B 6.4s REVERSED, C 5.3s forward. Phases offset so they weave.
+            val phaseA = (t / 4200f) * 2f * PI.toFloat()
+            val phaseB = (-t / 6400f) * 2f * PI.toFloat()
+            val phaseC = (t / 5300f) * 2f * PI.toFloat() + 2.094f
+            drawRibbon(canvas, cx, cy, ribbonR, 5, amp, phaseA)
+            drawRibbon(canvas, cx, cy, ribbonR, 4, amp, phaseB)
+            drawRibbon(canvas, cx, cy, ribbonR, 5, amp, phaseC)
 
-    private fun stopPulse() {
-        orbView.listening = false
-    }
+            // 6. Edge light — white bloom where the ribbons cross
+            if (bloomShader == null) {
+                bloomShader = RadialGradient(
+                    0f, 0f, 10f * dp,
+                    intArrayOf(Color.argb(210, 255, 255, 255), Color.argb(0, 255, 255, 255)),
+                    floatArrayOf(0f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            bloomPaint.shader = bloomShader
+            bloomPaint.blendMode = BlendMode.PLUS
+            for (k in 0..2) {
+                val theta = (k * 2.0944f + (t / 2600f) * 6.2832f) % 6.2832f
+                val bx = cx + ribbonR * 0.75f * cos(theta)
+                val by = cy + ribbonR * 0.75f * sin(theta)
+                bloomMatrix.setTranslate(bx, by)
+                bloomShader?.setLocalMatrix(bloomMatrix)
+                canvas.drawCircle(bx, by, 10f * dp, bloomPaint)
+            }
+            bloomPaint.blendMode = null
 
-    /** Subtle continuous NPU/voice-state pulse for the collapsed idle orb (panel 1). */
-    private fun startIdlePulse() {
-        stopIdlePulse()
-        idleHandler = Handler(Looper.getMainLooper())
-        idleRunnable = object : Runnable {
-            override fun run() {
-                idleAngle = (idleAngle + 3f) % 360f
-                orbView.invalidate()
-                idleHandler?.postDelayed(this, 40L)
+            // 7. Center stays nearly clear — nothing drawn there.
+            canvas.restore()
+
+            if (animating && this@FloatingOrbService.screenOn) {
+                removeCallbacks(animFrame)
+                postOnAnimation(animFrame)
             }
         }
-        idleRunnable?.let { idleHandler?.post(it) }
-    }
-
-    private fun stopIdlePulse() {
-        idleHandler?.removeCallbacks(idleRunnable ?: return)
-        idleRunnable = null
-        idleHandler = null
     }
 
     /** Toggle the mini command deck. */
@@ -457,7 +570,6 @@ class FloatingOrbService : Service() {
 
     private fun startListening() {
         listening = true
-        startPulse()
         val granted = android.content.pm.PackageManager.PERMISSION_GRANTED ==
             applicationContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
         if (!granted) {
@@ -482,7 +594,6 @@ class FloatingOrbService : Service() {
 
     private fun stopListening() {
         listening = false
-        stopPulse()
     }
 
     /** Show the radial quick-ring around the orb. */
