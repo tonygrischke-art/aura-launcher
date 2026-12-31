@@ -554,7 +554,7 @@ fun AuraHomeScreen(
                         )
                         Spacer(Modifier.size(8.dp))
                         Text(
-                            (if (last?.fromUser == true) "You: " else "Aura: ") +
+                            (if (last?.fromUser == true) "You: " else "Eve: ") +
                                 (last?.text ?: ""),
                             color = Color.White.copy(alpha = 0.8f),
                             fontSize = 13.sp,

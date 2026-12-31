@@ -178,18 +178,11 @@ object UserFacts {
      * "call me X" NEVER dials: CommandRouter already routes it to Chat.
      */
     fun learnUserName(ctx: Context, text: String): String? {
-        val m = Regex(
-            "^(?:my name is|i am|i'm|call me)\\s+([A-Za-z][A-Za-z '-]+)$",
-            RegexOption.IGNORE_CASE
-        ).find(text.trim())
-        if (m != null) {
-            val name = m.groupValues[1].trim().replaceFirstChar { it.uppercase() }
-            val f = load(ctx)
-            save(ctx, f.copy(userName = name))
-            Log.i(TAG, "learned userName=$name")
-            return "Got it, $name."
-        }
-        return null
+        val name = extractUserName(text) ?: return null
+        val f = load(ctx)
+        save(ctx, f.copy(userName = name))
+        Log.i(TAG, "learned userName=$name")
+        return "Got it, $name."
     }
 
     /** "who am i" / "what's my name" — answered in code, never by the model. */
@@ -202,13 +195,26 @@ object UserFacts {
         else "I don't know your name yet. What is it?"
     }
 
-    /** Pure: extract a name from a name-statement, or null (unit-tested). */
+    /** Pure: extract a name from a name-statement, or null (unit-tested).
+     *  Only "my name is X" and "call me X" are name statements. The candidate
+     *  must be short and not a sentence fragment: <=3 words, <=30 chars, and no
+     *  function/filler words that only appear when the regex swallowed a clause. */
     fun extractUserName(text: String): String? {
         val m = Regex(
-            "^(?:my name is|i am|i'm|call me)\\s+([A-Za-z][A-Za-z '-]+)$",
+            "^(?:my name is|call me)\\s+([A-Za-z][A-Za-z '-]{0,40})$",
             RegexOption.IGNORE_CASE
-        ).find(text.trim())
-        return m?.groupValues?.get(1)?.trim()?.replaceFirstChar { it.uppercase() }
+        ).find(text.trim()) ?: return null
+        val candidate = m.groupValues[1].trim()
+        val words = candidate.split(Regex("\\s+"))
+        val blocked = setOf(
+            "you", "your", "youre", "you're", "my", "me", "the", "a", "an",
+            "is", "are", "am", "on", "device", "assistant", "launcher",
+            "home", "screen", "this", "that", "it", "to", "of", "in",
+            "back", "later", "tomorrow", "tonight", "when", "if", "at", "now"
+        )
+        if (words.size > 3 || candidate.length > 30) return null
+        if (words.any { it.lowercase().trim('\'') in blocked }) return null
+        return candidate.replaceFirstChar { it.uppercase() }
     }
 
     /** Pure: alias-map resolution used by contact matching (unit-tested). */

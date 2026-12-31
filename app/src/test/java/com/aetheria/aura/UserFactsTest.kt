@@ -22,10 +22,26 @@ class UserFactsTest {
     @Test
     fun learnNameVariants() {
         assertEquals("Tony", UserFacts.extractUserName("my name is Tony"))
-        assertEquals("Tony", UserFacts.extractUserName("i am Tony"))
-        assertEquals("Tony", UserFacts.extractUserName("i'm Tony"))
         assertEquals("Tony", UserFacts.extractUserName("call me Tony"))
         assertEquals("Alisha", UserFacts.extractUserName("my name is alisha"))
+    }
+
+    @Test
+    fun sentenceFragmentsSaveNothing() {
+        assertNull(UserFacts.extractUserName("i'm tired"))
+        assertNull(UserFacts.extractUserName("i am Tony"))
+        assertNull(UserFacts.extractUserName("i'm Tony"))
+        assertNull(UserFacts.extractUserName("call me tomorrow"))
+        assertNull(UserFacts.extractUserName("call me an ambulance"))
+        assertNull(
+            UserFacts.extractUserName(
+                "i'm Anthony you're my on device assistant home screen launcher"
+            )
+        )
+        assertNull(UserFacts.extractUserName("call me back"))
+        assertNull(UserFacts.extractUserName("call me later"))
+        assertNull(UserFacts.extractUserName("my name is Tony the Great Dane of the internet"))
+        assertNull(UserFacts.extractUserName("call me now"))
     }
 
     @Test
