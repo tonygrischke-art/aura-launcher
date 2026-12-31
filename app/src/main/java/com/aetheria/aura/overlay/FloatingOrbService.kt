@@ -63,6 +63,11 @@ class FloatingOrbService : Service() {
     private var listening = false
     private var deckShowing = false
 
+    // Panel 1: subtle continuous NPU/voice-state pulse while the orb is collapsed/idle.
+    private var idleAngle = 0f
+    private var idleHandler: Handler? = null
+    private var idleRunnable: Runnable? = null
+
     // Drag state (Float)
     private var initialX = 0f
     private var initialY = 0f
@@ -87,6 +92,7 @@ class FloatingOrbService : Service() {
     override fun onDestroy() {
         isRunning = false
         stopPulse()
+        stopIdlePulse()
         removeDeck()
         if (orbView.parent != null) {
             windowManager.removeView(orbView)
@@ -128,11 +134,16 @@ class FloatingOrbService : Service() {
     private fun addOrb() {
         if (::orbView.isInitialized && orbView.parent != null) return
         params = buildOverlayParams()
+        // Panel 1: collapsed idle orb — edge-docked on the right at ~57% screen height.
+        val display = windowManager.defaultDisplay
+        val width = display.width
+        val height = display.height
         params?.let { p ->
-            p.x = 100
-            p.y = 200
+            p.x = width - 104
+            p.y = (height * 0.57f).toInt() - 52
+            startIdlePulse()
             windowManager.addView(orbView, p)
-            Log.i(TAG, "orb overlay added")
+            Log.i(TAG, "orb overlay added at (${p.x}, ${p.y})")
         }
     }
 
@@ -261,7 +272,7 @@ class FloatingOrbService : Service() {
             // Outer iridescent halo ring (pulses when listening)
             val haloR = baseR * 1.5f + (if (listening) 6f * kotlin.math.sin(angle * kotlin.math.PI / 180f).toFloat() else 0f)
             ringPaint.color = halo
-            ringPaint.setAlpha(if (listening) 120 else 70)
+            ringPaint.setAlpha(if (listening) 120 else (70f + 18f * kotlin.math.sin(idleAngle * 3.141592653589793f / 180f)).toInt().coerceIn(0, 255))
             ringPaint.strokeWidth = 8f
             canvas.drawCircle(cx, cy, haloR, ringPaint)
 
@@ -271,9 +282,10 @@ class FloatingOrbService : Service() {
             ringPaint.strokeWidth = 4f
             canvas.drawCircle(cx, cy, baseR * 1.25f, ringPaint)
 
-            // Orb body
-            paint.color = if (listening) accent else 0x7F7CE8FF.toInt()
-            canvas.drawCircle(cx, cy, baseR, paint)
+            // Orb body — ~40% idle opacity with subtle NPU/voice state pulse (panel 1).
+            val idleScale = 1f + 0.05f * kotlin.math.sin(idleAngle * 3.141592653589793f / 180f)
+            paint.color = if (listening) accent else 0x667CE8FF.toInt()
+            canvas.drawCircle(cx, cy, if (listening) baseR else baseR * idleScale, paint)
 
             // Center mic dot
             paint.color = 0xFFFFFFFF.toInt()
@@ -287,6 +299,26 @@ class FloatingOrbService : Service() {
 
     private fun stopPulse() {
         orbView.listening = false
+    }
+
+    /** Subtle continuous NPU/voice-state pulse for the collapsed idle orb (panel 1). */
+    private fun startIdlePulse() {
+        stopIdlePulse()
+        idleHandler = Handler(Looper.getMainLooper())
+        idleRunnable = object : Runnable {
+            override fun run() {
+                idleAngle = (idleAngle + 3f) % 360f
+                orbView.invalidate()
+                idleHandler?.postDelayed(this, 40L)
+            }
+        }
+        idleRunnable?.let { idleHandler?.post(it) }
+    }
+
+    private fun stopIdlePulse() {
+        idleHandler?.removeCallbacks(idleRunnable ?: return)
+        idleRunnable = null
+        idleHandler = null
     }
 
     /** Toggle the mini command deck. */
