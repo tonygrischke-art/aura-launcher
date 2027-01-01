@@ -81,7 +81,9 @@ class FloatingOrbService : Service() {
     }
 
     private lateinit var windowManager: WindowManager
-    private lateinit var orbView: OrbView
+    private var orbView: OrbView? = null
+    /** Which WindowManager holds each added view (accessibility service's vs app's). */
+    private val viewHosts = HashMap<android.view.View, WindowManager>()
     private lateinit var deckView: FrameLayout
     private var deckParams: WindowManager.LayoutParams? = null
     /** Separate params for the orb window (never reused for deck/ring/dismiss windows). */
@@ -105,11 +107,11 @@ class FloatingOrbService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false
-                    if (::orbView.isInitialized) orbView.stopAnimation()
+                    orbView?.stopAnimation()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
-                    if (::orbView.isInitialized) orbView.startAnimation()
+                    orbView?.startAnimation()
                 }
             }
         }
@@ -124,12 +126,11 @@ class FloatingOrbService : Service() {
             Log.i(TAG, "orb disabled in prefs; service will not add the orb")
         }
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        orbView = OrbView(this)
         // Re-clamp the orb when windows change (covers IME show/hide via the
         // accessibility window events that republish ScreenContextState).
         deckScope.launch {
             com.aetheria.aura.ui.ScreenContextState.current.collect {
-                if (::orbView.isInitialized && orbView.parent != null) {
+                if (orbView?.parent != null) {
                     reclampOrb("accessibility window change")
                 }
             }
@@ -178,12 +179,11 @@ class FloatingOrbService : Service() {
         } catch (_: IllegalArgumentException) {
             // Not registered (e.g. onCreate never ran).
         }
-        if (::orbView.isInitialized) {
-            orbView.stopAnimation()
-            if (orbView.parent != null) {
-                windowManager.removeView(orbView)
-            }
+        orbView?.let { v ->
+            v.stopAnimation()
+            removeOverlay(v, "orb")
         }
+        orbView = null
         super.onDestroy()
     }
 
@@ -224,8 +224,8 @@ class FloatingOrbService : Service() {
             Log.i(TAG, "orb disabled in prefs; not adding orb")
             return
         }
-        if (::orbView.isInitialized && orbView.parent != null) return
-        orbParams = buildOverlayParams()
+        orbView?.let { if (it.parent != null) return }
+        val preferredType = dismissOverlayType()
         // Panel 1: fully on screen, right side, 8dp from the edge, center at 50% screen height.
         val dp = resources.displayMetrics.density
         val diameter = (ORB_SIZE * dp).toInt()
@@ -234,29 +234,39 @@ class FloatingOrbService : Service() {
         val display = windowManager.defaultDisplay
         val width = display.width
         val height = display.height
-        orbParams?.let { p ->
-            p.width = diameter + 2 * padPx
-            p.height = diameter + 2 * padPx
-            p.x = width - edgePx - diameter - padPx
-            p.y = height / 2 - (diameter + 2 * padPx) / 2
-            orbView.startAnimation()
-            windowManager.addView(orbView, p)
-            Log.i(TAG, "orb overlay added at (${p.x}, ${p.y}) size=${p.width}")
+        orbView?.stopAnimation()
+        val added = addOverlayWindow(
+            "orb",
+            preferredType,
+            build = { ctx -> OrbView(ctx) },
+            buildParams = { type ->
+                buildOverlayParams(type).apply {
+                    this.width = diameter + 2 * padPx
+                    this.height = diameter + 2 * padPx
+                    this.x = width - edgePx - diameter - padPx
+                    this.y = height / 2 - (diameter + 2 * padPx) / 2
+                }
+            }
+        )
+        if (added == null) {
+            Log.e(TAG, "orb overlay could not be added; orb will not appear")
+            return
         }
+        orbView = added.first
+        orbParams = added.second
+        orbView?.startAnimation()
+        Log.i(TAG, "orb overlay added at (${added.second.x}, ${added.second.y}) size=${added.second.width}")
     }
 
     /** Drag positioning: absolute window x/y = window start + raw delta (post touch slop). */
     private fun applyOrbDragPosition(x: Int, y: Int) {
         val p = orbParams ?: return
+        val v = orbView ?: return
         val display = windowManager.defaultDisplay
         val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
         p.x = x.coerceIn(0, (dm.widthPixels - p.width).coerceAtLeast(0))
         p.y = y.coerceIn(0, (dm.heightPixels - p.height).coerceAtLeast(0))
-        try {
-            windowManager.updateViewLayout(orbView, p)
-        } catch (e: Exception) {
-            Log.e(TAG, "orb drag updateViewLayout failed: ${e.message}")
-        }
+        updateOverlayLayout(v, p, "orb drag")
         updateDismissHover()
     }
 
@@ -267,18 +277,15 @@ class FloatingOrbService : Service() {
         val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
         val edge = if (p.x + p.width / 2 < dm.widthPixels / 2) 0 else (dm.widthPixels - p.width).coerceAtLeast(0)
         p.x = edge
-        try {
-            windowManager.updateViewLayout(orbView, p)
-        } catch (e: Exception) {
-            Log.e(TAG, "orb snap updateViewLayout failed: ${e.message}")
-        }
+        orbView?.let { updateOverlayLayout(it, p, "orb snap") }
         Log.i(TAG, "orb snapped to ${if (edge == 0) "left" else "right"} edge at (${p.x}, ${p.y})")
     }
 
     /** Keep the orb on screen after rotation / fold / IME show-hide / deck toggle. */
     private fun reclampOrb(reason: String) {
         val p = orbParams ?: return
-        if (!::orbView.isInitialized || orbView.parent == null) return
+        val v0 = orbView ?: return
+        if (v0.parent == null) return
         val display = windowManager.defaultDisplay
         val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
         var usableBottom = dm.heightPixels
@@ -305,12 +312,8 @@ class FloatingOrbService : Service() {
         if (nx != p.x || ny != p.y) {
             p.x = nx
             p.y = ny
-            try {
-                windowManager.updateViewLayout(orbView, p)
-                Log.i(TAG, "orb reclamp ($reason): -> ($nx, $ny) [imeTop=$imeTop, usableBottom=$usableBottom]")
-            } catch (e: Exception) {
-                Log.e(TAG, "orb reclamp ($reason) updateViewLayout failed: ${e.message}")
-            }
+            orbView?.let { updateOverlayLayout(it, p, "orb reclamp ($reason)") }
+            Log.i(TAG, "orb reclamp ($reason): -> ($nx, $ny) [imeTop=$imeTop, usableBottom=$usableBottom]")
         } else {
             Log.i(TAG, "orb reclamp ($reason): already in bounds ($nx, $ny) [imeTop=$imeTop]")
         }
@@ -319,55 +322,56 @@ class FloatingOrbService : Service() {
     /** Bottom "X" dismiss target, visible only while dragging the orb. */
     private fun showDismissTarget() {
         if (dismissView != null) return
-        val ctx = applicationContext
         val dp = resources.displayMetrics.density
-        val circle = 64f * dp
-        val root = FrameLayout(ctx)
-        val xView = TextView(ctx).apply {
-            text = "✕"
-            setTextColor(Color.WHITE)
-            textSize = 26f
-            gravity = Gravity.CENTER
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Color.argb(200, 20, 24, 32))
-                setStroke((1.5f * dp).toInt(), Color.argb(160, 255, 255, 255))
+        val preferredType = dismissOverlayType()
+        val build: (Context) -> FrameLayout = { hostCtx ->
+            val hostDp = hostCtx.resources.displayMetrics.density
+            val circlePx = (64f * hostDp).toInt()
+            val hostRoot = FrameLayout(hostCtx)
+            val x = TextView(hostCtx).apply {
+                text = "✕"
+                setTextColor(Color.WHITE)
+                textSize = 26f
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.argb(200, 20, 24, 32))
+                    setStroke((1.5f * hostDp).toInt(), Color.argb(160, 255, 255, 255))
+                }
+                setTag("dismissCircle")
+                isClickable = false
             }
-            setTag("dismissCircle")
-            isClickable = false
+            hostRoot.addView(x, FrameLayout.LayoutParams(circlePx, circlePx).apply { gravity = Gravity.CENTER })
+            hostRoot.tag = x
+            hostRoot.isClickable = false
+            hostRoot
         }
-        val lp = FrameLayout.LayoutParams(circle.toInt(), circle.toInt()).apply {
-            gravity = Gravity.CENTER
-        }
-        root.addView(xView, lp)
-        root.tag = xView
-        root.isClickable = false
-        val p = WindowManager.LayoutParams(
-            (96 * dp).toInt(), (96 * dp).toInt(),
-            dismissOverlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (56 * dp).toInt()
-        }
-        try {
-            windowManager.addView(root, p)
-            dismissView = root
-            Log.i(TAG, "dismiss target shown (bottom center)")
-        } catch (e: Exception) {
-            Log.e(TAG, "dismiss target addView failed: ${e.message}")
+        val added = addOverlayWindow(
+            "dismiss target",
+            preferredType,
+            build = build,
+            buildParams = { type ->
+                WindowManager.LayoutParams(
+                    (96 * dp).toInt(), (96 * dp).toInt(),
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    y = (56 * dp).toInt()
+                }
+            }
+        )
+        if (added != null) {
+            dismissView = added.first
         }
     }
 
     private fun hideDismissTarget() {
-        dismissView?.let { v ->
-            if (v.parent != null) try { windowManager.removeView(v) } catch (_: Exception) {}
-        }
+        removeOverlay(dismissView, "dismiss target")
         dismissView = null
-        Log.i(TAG, "dismiss target hidden")
     }
 
     /** True while the orb window center is inside the dismiss target's circle. */
@@ -411,12 +415,92 @@ class FloatingOrbService : Service() {
         if (canUseAccessibilityOverlay()) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
-    private fun buildOverlayParams(): WindowManager.LayoutParams {
-        val type = if (canUseAccessibilityOverlay()) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    /** The accessibility service's own window manager + context, when bound. */
+    private fun accessibilityHost(): Pair<WindowManager, Context>? {
+        val svc = AuraAccessibilityService.instance ?: return null
+        val wm = AuraAccessibilityService.overlayWindowManager ?: return null
+        return wm to svc
+    }
+
+    /**
+     * Add an overlay window. TYPE_ACCESSIBILITY_OVERLAY must be added through the
+     * accessibility service's own WindowManager and context; the application
+     * overlay fallback (SYSTEM_ALERT_WINDOW) is used when that fails or is
+     * unavailable. Returns the added view and the params used, or null.
+     */
+    private fun <V : android.view.View> addOverlayWindow(
+        label: String,
+        preferredType: Int,
+        build: (Context) -> V,
+        buildParams: (Int) -> WindowManager.LayoutParams
+    ): Pair<V, WindowManager.LayoutParams>? {
+        fun applicationOverlay(): Pair<V, WindowManager.LayoutParams>? {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                Log.e(TAG, "$label: TYPE_APPLICATION_OVERLAY unavailable (SYSTEM_ALERT_WINDOW not granted)")
+                return null
+            }
+            val view = build(applicationContext)
+            val p = buildParams(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            return try {
+                windowManager.addView(view, p)
+                viewHosts[view] = windowManager
+                Log.i(TAG, "$label shown with TYPE_APPLICATION_OVERLAY fallback at (${p.x}, ${p.y})")
+                view to p
+            } catch (e: Exception) {
+                Log.e(TAG, "$label application overlay fallback failed: ${e.message}")
+                null
+            }
         }
+        if (preferredType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            val host = accessibilityHost()
+            if (host != null) {
+                val (wm, ctx) = host
+                val view = build(ctx)
+                val p = buildParams(preferredType)
+                return try {
+                    wm.addView(view, p)
+                    viewHosts[view] = wm
+                    Log.i(TAG, "$label shown (type=$preferredType) at (${p.x}, ${p.y})")
+                    view to p
+                } catch (e: Exception) {
+                    Log.e(TAG, "$label addView failed (type=$preferredType): ${e.message}; retrying with TYPE_APPLICATION_OVERLAY")
+                    applicationOverlay()
+                }
+            }
+            Log.e(TAG, "$label: accessibility overlay preferred but the service is not connected; using TYPE_APPLICATION_OVERLAY")
+            return applicationOverlay()
+        }
+        val view = build(applicationContext)
+        val p = buildParams(preferredType)
+        return try {
+            windowManager.addView(view, p)
+            viewHosts[view] = windowManager
+            Log.i(TAG, "$label shown (type=$preferredType) at (${p.x}, ${p.y})")
+            view to p
+        } catch (e: Exception) {
+            Log.e(TAG, "$label addView failed (type=$preferredType): ${e.message}")
+            null
+        }
+    }
+
+    private fun removeOverlay(view: android.view.View?, label: String) {
+        if (view == null) return
+        if (view.parent != null) try {
+            (viewHosts[view] ?: windowManager).removeView(view)
+            Log.i(TAG, "$label hidden")
+        } catch (_: Exception) {}
+        viewHosts.remove(view)
+    }
+
+    private fun updateOverlayLayout(view: android.view.View, p: WindowManager.LayoutParams, label: String) {
+        try {
+            (viewHosts[view] ?: windowManager).updateViewLayout(view, p)
+        } catch (e: Exception) {
+            Log.e(TAG, "$label updateViewLayout failed: ${e.message}")
+        }
+    }
+
+    private fun buildOverlayParams(type: Int): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -724,31 +808,25 @@ class FloatingOrbService : Service() {
             callback(null, "orb window missing")
             return
         }
-        val v = orbView
+        val v = orbView ?: run {
+            Log.e(TAG, "clipboard read failed: orb view missing")
+            callback(null, "orb window missing")
+            return
+        }
         var restored = false
         fun restore() {
             if (restored) return
             restored = true
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            try {
-                windowManager.updateViewLayout(v, p)
-                Log.i(TAG, "clipboard read: restored FLAG_NOT_FOCUSABLE")
-            } catch (e: Exception) {
-                Log.e(TAG, "clipboard read: restore failed: ${e.message}")
-            }
+            updateOverlayLayout(v, p, "orb clipboard restore")
+            Log.i(TAG, "clipboard read: restored FLAG_NOT_FOCUSABLE")
         }
         fun finish(text: String?, note: String) {
             restore()
             callback(text, note)
         }
         p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-        try {
-            windowManager.updateViewLayout(v, p)
-        } catch (e: Exception) {
-            Log.e(TAG, "clipboard read failed: updateViewLayout: ${e.message}")
-            finish(null, "window error: ${e.message}")
-            return
-        }
+        updateOverlayLayout(v, p, "orb clipboard read")
         val handler = Handler(Looper.getMainLooper())
         val startedAt = android.os.SystemClock.uptimeMillis()
         val poll = object : Runnable {
@@ -829,27 +907,34 @@ class FloatingOrbService : Service() {
         // Deck sits to the LEFT of the orb; fit available width, clamp to 180..320dp.
         val availableDp = (width / dp) - ORB_SIZE - 2 * ORB_PADDING - ORB_EDGE - 16f
         val deckWidthDp = availableDp.coerceIn(180f, 320f)
-        deckParams = buildDeckParams()
-        deckParams?.let { p ->
-            p.width = WindowManager.LayoutParams.WRAP_CONTENT
-            p.height = WindowManager.LayoutParams.WRAP_CONTENT
-            p.x = (width - edgePx - orbSizePx - padPx) - ((deckWidthDp + 8) * dp).toInt()
-            p.y = 0 // gravity supplies CENTER_VERTICAL
-            deckView = buildDeckView()
-            windowManager.addView(deckView, p)
-            Log.i(TAG, "command deck shown at (${p.x}, ${p.y}) widthDp=$deckWidthDp")
+        val preferredType = dismissOverlayType()
+        val added = addOverlayWindow(
+            "command deck",
+            preferredType,
+            build = { ctx -> buildDeckView(ctx) },
+            buildParams = { type ->
+                buildDeckParams(type).apply {
+                    this.width = WindowManager.LayoutParams.WRAP_CONTENT
+                    this.height = WindowManager.LayoutParams.WRAP_CONTENT
+                    this.x = (width - edgePx - orbSizePx - padPx) - ((deckWidthDp + 8) * dp).toInt()
+                    y = 0 // gravity supplies CENTER_VERTICAL
+                }
+            }
+        )
+        if (added == null) {
+            deckShowing = false
+            Toast.makeText(applicationContext, "Couldn't open Eve panel — see logs", Toast.LENGTH_LONG).show()
+        } else {
+            deckView = added.first
+            deckParams = added.second
+            Log.i(TAG, "command deck shown at (${added.second.x}, ${added.second.y}) widthDp=$deckWidthDp")
         }
         reclampOrb("deck toggle")
     }
 
     /** Separate focusable window for the deck (so the text field opens the keyboard).
      *  FLAG_NOT_TOUCH_MODAL + FLAG_WATCH_OUTSIDE_TOUCH keep outside taps pass-through. */
-    private fun buildDeckParams(): WindowManager.LayoutParams {
-        val type = if (canUseAccessibilityOverlay()) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        }
+    private fun buildDeckParams(type: Int): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -868,8 +953,8 @@ class FloatingOrbService : Service() {
         Log.i(TAG, "command deck hidden")
         deckJob?.cancel()
         replyText = null
-        if (deckView.parent != null) {
-            windowManager.removeView(deckView)
+        if (::deckView.isInitialized) {
+            removeOverlay(deckView, "command deck")
         }
         reclampOrb("deck toggle")
     }
@@ -1467,9 +1552,8 @@ class FloatingOrbService : Service() {
     }
 
     /** Glass command deck (panel-1 style): header, groups/edit, reply, input, close. */
-    private fun buildDeckView(): FrameLayout {
-        val ctx = applicationContext
-        val dp = resources.displayMetrics.density
+    private fun buildDeckView(ctx: Context): FrameLayout {
+        val dp = ctx.resources.displayMetrics.density
 
         val container = FrameLayout(ctx)
         val card = LinearLayout(ctx).apply {
@@ -1701,10 +1785,10 @@ class FloatingOrbService : Service() {
             removeRing()
             return
         }
-        val ctx = applicationContext
         val dp = resources.displayMetrics.density
         val sizePx = (300 * dp).toInt()
         val btnPx = (76 * dp).toInt()
+        val build: (Context) -> FrameLayout = { ctx ->
         val container = FrameLayout(ctx)
 
         // Dim glass disc behind the buttons.
@@ -1801,42 +1885,44 @@ class FloatingOrbService : Service() {
             })
         }
 
-        val p = orbParams?.let { op ->
-            val display = windowManager.defaultDisplay
-            val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
-            val cx = op.x + op.width / 2
-            val cy = op.y + op.height / 2
-            WindowManager.LayoutParams(
-                sizePx, sizePx,
-                dismissOverlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = (cx - sizePx / 2).coerceIn(0, (dm.widthPixels - sizePx).coerceAtLeast(0))
-                y = (cy - sizePx / 2).coerceIn(0, (dm.heightPixels - sizePx).coerceAtLeast(0))
-            }
+        container
         }
-        if (p == null) {
+        val preferredType = dismissOverlayType()
+        val orbOp = orbParams
+        if (orbOp == null) {
             Log.e(TAG, "quick ring: orb params missing")
             return
         }
-        try {
-            windowManager.addView(container, p)
-            ringView = container
-            Log.i(TAG, "quick ring shown at (${p.x}, ${p.y})")
-        } catch (e: Exception) {
-            Log.e(TAG, "quick ring addView failed: ${e.message}")
+        val display = windowManager.defaultDisplay
+        val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val ocx = orbOp.x + orbOp.width / 2
+        val ocy = orbOp.y + orbOp.height / 2
+        val added = addOverlayWindow(
+            "quick ring",
+            preferredType,
+            build,
+            buildParams = { type ->
+                WindowManager.LayoutParams(
+                    sizePx, sizePx,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = (ocx - sizePx / 2).coerceIn(0, (dm.widthPixels - sizePx).coerceAtLeast(0))
+                    y = (ocy - sizePx / 2).coerceIn(0, (dm.heightPixels - sizePx).coerceAtLeast(0))
+                }
+            }
+        )
+        if (added != null) {
+            ringView = added.first
         }
     }
 
     private fun removeRing(immediate: Boolean = false) {
-        ringView?.let { v ->
-            if (v.parent != null) try { windowManager.removeView(v) } catch (_: Exception) {}
-        }
-        if (ringView != null) Log.i(TAG, "quick ring hidden")
+        removeOverlay(ringView, "quick ring")
         ringView = null
     }
 

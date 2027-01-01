@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.util.Log
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -27,11 +28,17 @@ class AuraAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: AuraAccessibilityService? = null
             private set
+
+        /** The service's own WindowManager — required to add TYPE_ACCESSIBILITY_OVERLAY windows. */
+        @Volatile
+        var overlayWindowManager: WindowManager? = null
+            private set
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        overlayWindowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         // Configure service capabilities after connection establishment.
         // NOTE: canRetrieveWindowContent/canPerformGestures come from
         // res/xml/accessibility_service_config.xml; API 36 stubs only expose
@@ -46,6 +53,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        overlayWindowManager = null
         super.onDestroy()
     }
 
