@@ -122,6 +122,14 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <receiver
+            android:name=".actions.SmsSentReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.aetheria.aura.SMS_SENT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Quick Settings tile: toggle Eve's floating orb. -->
         <service
             android:name=".overlay.OrbTileService"

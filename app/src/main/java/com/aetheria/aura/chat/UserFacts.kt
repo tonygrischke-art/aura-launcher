@@ -28,6 +28,13 @@ object UserFacts {
     private const val TAG = "AURA_FACTS"
     private const val FILE_NAME = "user_facts.json"
 
+    /** Mishearings baked into the matcher (never user data; always applied). */
+    val SEEDED_ALIASES: Map<String, String> = mapOf(
+        "alicia" to "Alisha",
+        "elisha" to "Alisha",
+        "alyssa" to "Alisha"
+    )
+
     private fun file(ctx: Context) = File(ctx.filesDir, FILE_NAME)
 
     fun load(ctx: Context): Facts {
@@ -217,14 +224,23 @@ object UserFacts {
         return candidate.replaceFirstChar { it.uppercase() }
     }
 
-    /** Pure: alias-map resolution used by contact matching (unit-tested). */
+    /** Pure: alias-map resolution used by contact matching (unit-tested).
+     *  User aliases win; the seeded mishearing map fills the gaps. */
     fun canonicalFrom(facts: Facts, name: String): String {
-        val alias = facts.aliases[name.trim().lowercase()]
-        if (alias != null) return alias
+        val key = name.trim().lowercase()
+        facts.aliases[key]?.let { return it }
+        SEEDED_ALIASES[key]?.let { return it }
         facts.girlfriend?.let { gf ->
-            if (name.trim().equals("alicia", true) || name.trim().equals(gf, true)) return gf
+            if (key.equals("alicia", true) || key.equals(gf, true)) return gf
         }
         return name
+    }
+
+    /** Persist a learned alias ("Did you mean Alisha?" -> yes). */
+    fun rememberAlias(ctx: Context, alias: String, realName: String) {
+        val f = load(ctx)
+        save(ctx, f.copy(aliases = f.aliases + (alias.trim().lowercase() to realName)))
+        Log.i(TAG, "remembered alias ${alias.trim().lowercase()} -> $realName")
     }
 
     /** "who are you" — identity from code, never the model (which parrots

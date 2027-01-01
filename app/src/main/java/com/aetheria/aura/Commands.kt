@@ -10,10 +10,27 @@ import android.util.Log
 import com.aetheria.aura.actions.ActionExecutor
 import com.aetheria.aura.actions.ActionResult
 import com.aetheria.aura.actions.AuraAction
+import com.aetheria.aura.actions.SmsSentReceiver
 
 /** Commands done on the phone. run() returns null when the text should go to chat. */
 object Commands {
     private var pendingText: String? = null
+    /** A >20-word message waiting for "send" / "cancel" / "change it". */
+    private var pendingLongSend: PendingLongSend? = null
+    /** A single contact with ambiguous numbers waiting for a pick. */
+    private var pendingNumberPick: PendingNumberPick? = null
+
+    private class PendingLongSend(
+        val who: String,
+        val name: String,
+        val number: String,
+        val body: String
+    )
+    private class PendingNumberPick(
+        val name: String,
+        val options: List<Pair<String, String>>,
+        val body: String
+    )
 
     /** True when the last command asked for a message body ("text Alice" -> waiting). */
     fun hasPendingText(): Boolean = pendingText != null
@@ -21,7 +38,7 @@ object Commands {
     /** Ask for the body of a text message to [who]; the next message is the body. */
     fun promptForText(who: String): String {
         pendingText = who
-        return "What should the text to $who say?"
+        return "What should I say?"
     }
 
     /**
@@ -57,11 +74,47 @@ object Commands {
         pendingConfirm?.let { pc ->
             pendingConfirm = null
             return when {
-                Regex("^(yes|y|yeah|yep|sure|ok)$", RegexOption.IGNORE_CASE).matches(c) ->
+                Regex("^(yes|y|yeah|yep|sure|ok)$", RegexOption.IGNORE_CASE).matches(c) -> {
+                    com.aetheria.aura.chat.UserFacts.rememberAlias(a, pc.said, pc.name)
                     pc.action()
+                }
                 Regex("^(no|n|nah|nope|cancel)$", RegexOption.IGNORE_CASE).matches(c) ->
                     "OK, nothing sent."
-                else -> "Did you mean ${pc.name}? Say yes or no."
+                else -> {
+                    pendingConfirm = pc
+                    "Did you mean ${pc.name}? Say yes or no."
+                }
+            }
+        }
+        // Long-message readback gate: "send" / "cancel" / "change it".
+        pendingLongSend?.let { lp ->
+            return when (SendLogic.parseLongSendReply(c)) {
+                SendLogic.LongSendReply.SEND -> {
+                    pendingLongSend = null
+                    sendNow(a, name = lp.name, number = lp.number, body = lp.body)
+                }
+                SendLogic.LongSendReply.CANCEL -> {
+                    pendingLongSend = null
+                    "Cancelled."
+                }
+                SendLogic.LongSendReply.CHANGE -> {
+                    pendingLongSend = null
+                    pendingText = lp.who
+                    "What should I say?"
+                }
+                SendLogic.LongSendReply.UNKNOWN -> {
+                    "Say “send”, “cancel” or “change it”."
+                }
+            }
+        }
+        // Ambiguous number pick: "mobile" / "home" / "work" / "2", ...
+        pendingNumberPick?.let { pp ->
+            val number = SendLogic.parseNumberPick(c, pp.options)
+            if (number == null) {
+                "Say mobile, home or work."
+            } else {
+                pendingNumberPick = null
+                sendOrReadback(a, pp.name, number, pp.body)
             }
         }
         pendingText?.let { who ->
@@ -106,7 +159,7 @@ object Commands {
             }
         }
         pendingText = rest
-        return "What should the text to $rest say?"
+        return "What should I say?"
     }
 
     private fun isContact(a: Activity, name: String): Boolean =
@@ -281,9 +334,112 @@ object Commands {
         return "Opening ${hit.first}"
     }
 
-    private fun sms(a: Activity, who: String, body: String): String = withNumber(a, who) { name, number ->
-        a.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).putExtra("sms_body", body))
-        "Text to $name is ready. Tap send."
+    private fun sms(a: Activity, who: String, body: String): String {
+        // Never start the send flow without SEND_SMS — ask once and stop.
+        if (a.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 9)
+            return "Allow SMS, then say it again. Nothing was sent."
+        }
+        if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+            return "Allow contacts, then ask me again. Nothing was sent."
+        }
+        val canonical = com.aetheria.aura.chat.UserFacts.canonicalName(a, who)
+        val aliasTarget = canonical.takeIf { !it.equals(who, true) }
+        Log.i("AURA_GENIE", "raw='$who' canonical='$canonical' aliasTarget=${aliasTarget ?: "none"}")
+        var rows = queryContacts(a, who)
+        if (aliasTarget != null) {
+            rows = (rows + queryContacts(a, aliasTarget)).distinct()
+        }
+        return when (val r = SendLogic.resolveSend(rows, who, aliasTarget)) {
+            is SendLogic.SendResolution.NoMatch ->
+                "No contact called $canonical. Nothing was sent."
+            is SendLogic.SendResolution.Ambiguous ->
+                "Which one — ${r.names.joinToString()}? Say the full name. Nothing was sent."
+            is SendLogic.SendResolution.NeedNumberChoice -> {
+                pendingNumberPick = PendingNumberPick(r.name, r.options, body)
+                "${r.name} has more than one number — ${r.options.joinToString { it.second }}? Say which one."
+            }
+            is SendLogic.SendResolution.DidYouMean -> {
+                pendingConfirm = PendingConfirm(r.name, r.number, who) {
+                    sendOrReadback(a, r.name, r.number, body)
+                }
+                "Did you mean ${r.name}? Say yes or no."
+            }
+            is SendLogic.SendResolution.Clear ->
+                sendOrReadback(a, r.name, r.number, body)
+        }
+    }
+
+    /** Clear resolution for one name+number: send now, or read back when >20 words. */
+    private fun sendOrReadback(a: Activity, name: String, number: String, body: String): String {
+        return if (SendLogic.isLongMessage(body)) {
+            pendingLongSend = PendingLongSend(who = name, name = name, number = number, body = body)
+            speak(a, "Message for $name. $body. Say send, cancel, or change it.")
+            "Message for $name: “$body”. Say “send” to send, “cancel” to discard, or “change it” to re-record."
+        } else {
+            sendNow(a, name, number, body)
+        }
+    }
+
+    /** Actually send. Returns only "Sending…" — the receiver is the only one that says "Sent". */
+    private fun sendNow(a: Activity, name: String, number: String, body: String): String {
+        return try {
+            val sms = a.getSystemService(android.telephony.SmsManager::class.java)
+            val sentPi = android.app.PendingIntent.getBroadcast(
+                a, body.hashCode(),
+                Intent(SmsSentReceiver.ACTION)
+                    .setClass(a, SmsSentReceiver::class.java)
+                    .putExtra(SmsSentReceiver.EXTRA_LABEL, name)
+                    .putExtra(SmsSentReceiver.EXTRA_BODY, body)
+                    .putExtra(SmsSentReceiver.EXTRA_NUMBER, number),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                    android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            sms.sendTextMessage(number, null, body, sentPi, null)
+            "Sending to $name…"
+        } catch (e: Exception) {
+            Log.w("AURA_SMS", "send failed to $name ($number): ${e.message}")
+            "SMS failed: ${e.message}"
+        }
+    }
+
+    private fun queryContacts(a: Activity, canonical: String): List<Triple<String, String, Int>> {
+        val rows = mutableListOf<Triple<String, String, Int>>()
+        val likeArg = "%$canonical%"
+        a.contentResolver.query(
+            Phone.CONTENT_URI,
+            arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
+            Phone.DISPLAY_NAME + " LIKE ?",
+            arrayOf(likeArg),
+            null
+        )?.use {
+            while (it.moveToNext()) rows.add(Triple(it.getString(0), it.getString(1), it.getInt(2)))
+        }
+        val ranked = rows.sortedBy { it.first.lowercase() }
+        Log.i("AURA_CONTACT", "candidates for '$canonical': ${ranked.take(3).joinToString(" | ") { "${it.first} (${it.second})" }}")
+        return rows
+    }
+
+    private fun phoneLabel(type: Int): String = SendLogic.phoneLabel(type)
+
+    /** Android TextToSpeech readback for long messages. Never crashes the flow. */
+    private fun speak(a: Activity, text: String) {
+        try {
+            val holder = arrayOfNulls<android.speech.tts.TextToSpeech>(1)
+            holder[0] = android.speech.tts.TextToSpeech(a) { status ->
+                if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                    holder[0]?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null)
+                } else {
+                    Log.i("AURA_SMS", "TTS unavailable (status=$status); showing text only")
+                    android.widget.Toast.makeText(a, text, android.widget.Toast.LENGTH_LONG).show()
+                    holder[0]?.shutdown()
+                }
+            }
+        } catch (e: Exception) {
+            Log.i("AURA_SMS", "TTS unavailable: ${e.message}")
+            android.widget.Toast.makeText(a, text, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun withNumber(a: Activity, who: String, use: (String, String) -> String): String {
@@ -318,7 +474,7 @@ object Commands {
             // No exact match — try fuzzy
             val near = fuzzyMatch(rows, canonical)
             if (near != null) {
-                pendingConfirm = PendingConfirm(near.first, near.second) {
+                pendingConfirm = PendingConfirm(near.first, near.second, who) {
                     use(near.first, near.second)
                 }
                 return "Did you mean ${near.first}? (yes / no)"
@@ -332,6 +488,7 @@ object Commands {
     private class PendingConfirm(
         val name: String,
         val number: String,
+        val said: String,
         val action: () -> String
     )
     private var pendingConfirm: PendingConfirm? = null
