@@ -83,14 +83,11 @@ object ActionExecutor {
         return ActionResult.Success(if (granted) "Calling: $num" else "Opened dialer for: $num")
     }
 
+    /** SMS goes through the ONE send flow: <=20 words sends via SmsManager,
+     *  longer reads back and waits for "send". Never a composer. */
     private fun sms(ctx: Context, raw: String, message: String?): ActionResult {
-        val num = raw.replace(Regex("[^0-9+]"), "")
-        if (num.isEmpty()) return ActionResult.Error("Empty phone number")
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$num"))
-            .putExtra("sms_body", message ?: "")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
-        return ActionResult.Success("Opened SMS composer for: $num")
+        val out = com.aetheria.aura.Commands.sendSmsFlow(ctx, raw, message)
+        return ActionResult.Success(out)
     }
 
     private fun say(ctx: Context, text: String): ActionResult {

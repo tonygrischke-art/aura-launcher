@@ -103,17 +103,11 @@ object UserFacts {
         return parts.joinToString(" ")
     }
 
-    /** Resolve an alias to its canonical name (case-insensitive). */
-    fun canonicalName(ctx: Context, name: String): String {
-        val f = load(ctx)
-        val alias = f.aliases[name.trim().lowercase()]
-        if (alias != null) return alias
-        // A name that is only spelled differently from the girlfriend counts too.
-        f.girlfriend?.let { gf ->
-            if (name.trim().equals("alicia", true) || name.trim().equals(gf, true)) return gf
-        }
-        return name
-    }
+    /** Resolve an alias to its canonical name (case-insensitive).
+     *  ONE name resolver for every path (SMS, call, plainText): user aliases
+     *  win, the seeded mishearing map fills the gaps ("alicia" -> "Alisha"). */
+    fun canonicalName(ctx: Context, name: String): String =
+        canonicalFrom(load(ctx), name)
 
     /** Get a remembered fact by key, or null if unknown. */
     fun getFact(ctx: Context, key: String): String? {

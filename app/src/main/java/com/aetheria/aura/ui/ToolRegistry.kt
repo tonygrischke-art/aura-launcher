@@ -26,7 +26,7 @@ object ToolRegistry {
         Tool("open_app", "Open apps by name"),
         Tool("open_url", "Open websites / search"),
         Tool("call", "Dial contacts or numbers", "android.permission.CALL_PHONE"),
-        Tool("sms", "Compose texts (you tap send)", "android.permission.SEND_SMS"),
+        Tool("sms", "Send texts (SMS)", "android.permission.SEND_SMS"),
         Tool("flashlight", "Flashlight on/off", "android.permission.CAMERA"),
         Tool("dnd", "Do Not Disturb on/off", "policy"),
         Tool("volume", "Volume up/down/mute"),

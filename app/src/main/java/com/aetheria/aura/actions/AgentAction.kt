@@ -192,19 +192,12 @@ sealed class AgentAction {
             }
 
             is SendSms -> {
-                val cleanNumber = phoneNumber.replace(Regex("[^0-9+]"), "")
-                if (cleanNumber.isEmpty()) {
+                if (phoneNumber.isBlank()) {
                     AgentActionResult.Error("Empty phone number")
                 } else {
-                    val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
-                        data = Uri.parse("smsto:$cleanNumber")
-                        putExtra("sms_body", message ?: "")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-
                     try {
                         if (confirm &&
-                            SafetyLayer.requiresConfirmation("send_sms", cleanNumber) &&
+                            SafetyLayer.requiresConfirmation("send_sms", phoneNumber) &&
                             ctx.checkSelfPermission(android.Manifest.permission.SEND_SMS) !=
                             PackageManager.PERMISSION_GRANTED
                         ) {
@@ -212,13 +205,12 @@ sealed class AgentAction {
                                 "SEND_SMS permission not granted and confirmation required"
                             )
                         } else {
-                            ctx.startActivity(smsIntent)
-                            AgentActionResult.Success("SMS intent sent to: $cleanNumber")
+                            // ONE send flow: <=20 words sends via SmsManager,
+                            // longer reads back and waits for "send".
+                            AgentActionResult.Success(
+                                com.aetheria.aura.Commands.sendSmsFlow(ctx, phoneNumber, message)
+                            )
                         }
-                    } catch (e: SecurityException) {
-                        AgentActionResult.Error(
-                            "Security error sending SMS: ${e.message}"
-                        )
                     } catch (e: Exception) {
                         AgentActionResult.Error(
                             "Failed to send SMS: ${e.message}"

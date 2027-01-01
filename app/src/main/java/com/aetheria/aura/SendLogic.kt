@@ -54,6 +54,43 @@ object SendLogic {
         return if (idx in 1..options.size) options[idx - 1].first else null
     }
 
+    sealed class BodySplit {
+        /** No candidate name matched any leading prefix. */
+        object NoSplit : BodySplit()
+        /** A leading run of words resolved to a contact name + the remaining body. */
+        data class Hit(val name: String, val body: String) : BodySplit()
+        /** Several leading-prefix names are plausible — ask, never guess. */
+        data class Ambiguous(val names: List<String>) : BodySplit()
+    }
+
+    /** Split "<contact words> <body words>" using the contact names.
+     *  Tries longest leading prefix first (up to 3 words); an alias match only
+     *  counts when it names a DIFFERENT, present contact than the raw prefix.
+     *  If an exact prefix and an alias prefix hit different contacts, ask. */
+    fun splitContactAndBody(
+        names: List<String>,
+        words: List<String>,
+        seededAliases: Map<String, String>
+    ): BodySplit {
+        val limit = minOf(3, words.size - 1)
+        if (limit < 1) return BodySplit.NoSplit
+        for (n in limit downTo 1) {
+            val prefix = words.take(n).joinToString(" ")
+            val exact = names.firstOrNull { it.equals(prefix, ignoreCase = true) }
+            val seeded = seededAliases[prefix.lowercase()]?.let { seededName ->
+                names.firstOrNull { it.equals(seededName, ignoreCase = true) }
+            }
+            if (exact != null && seeded != null && !exact.equals(seeded, true)) {
+                return BodySplit.Ambiguous(listOf(exact, seeded).distinct().sorted())
+            }
+            val best = exact ?: seeded
+            if (best != null) {
+                return BodySplit.Hit(best, words.drop(n).joinToString(" "))
+            }
+        }
+        return BodySplit.NoSplit
+    }
+
     fun phoneLabel(type: Int): String = when (type) {
         TYPE_MOBILE -> "mobile"
         TYPE_HOME -> "home"

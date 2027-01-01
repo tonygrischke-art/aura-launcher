@@ -122,7 +122,12 @@ object AgentLoop {
                     RoutedCommand.Local.Kind.OPEN_APP -> AuraAction.OpenApp(routed.target)
                     RoutedCommand.Local.Kind.OPEN_URL -> AuraAction.OpenUrl(routed.target)
                     RoutedCommand.Local.Kind.CALL -> AuraAction.Call(routed.target)
-                    RoutedCommand.Local.Kind.SMS -> AuraAction.SendSms(routed.target, routed.body)
+                    // SMS is a code-routed device command (CommandRouter ->
+                    // Commands.sendSmsFlow: SmsManager <=20 words, readback gate
+                    // longer) — never a composer, never in the action loop.
+                    RoutedCommand.Local.Kind.SMS -> return LoopStepResult.Error(
+                        "SMS is a code-routed device command, not an action-loop step"
+                    )
                     // Device-control verbs are handled directly by the code
                     // router (CommandRouter.run), never by the action loop.
                     else -> return LoopStepResult.Error(

@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
                     if (cmd.isEmpty() || busy) return
                     input = ""
                     status = null
+                    // Every typed/spoken input gets a user bubble, in every path below.
+                    vm.appendLocal(fromUser = true, text = cmd)
 
                     // Stage 2: "stop" / "Eve, stop" cancels generation immediately.
                     if (cmd.equals("stop", true) || cmd.equals("eve stop", true) ||
@@ -196,6 +198,8 @@ class MainActivity : ComponentActivity() {
 
                     // Stage 1: "retry" re-runs the last chat turn on an error.
                     if (cmd.equals("retry", true) && vm.lastChatText != null) {
+                        // Show the re-sent text as a user bubble (Chat101).
+                        vm.appendLocal(fromUser = true, text = vm.lastChatText!!)
                         vm.submitChat(vm.lastChatText!!)
                         return
                     }
@@ -271,14 +275,18 @@ class MainActivity : ComponentActivity() {
                             )
                         }) return
 
-                    // A pending "text Alice" is waiting for the message body: the body is
-                    // the message text, not a command, so it is handled locally.
-                    if (Commands.hasPendingText()) {
-                        val body = Commands.run(this@MainActivity, cmd)
-                        if (body != null) {
-                            vm.appendLocal(fromUser = false, text = body)
-                            return
-                        }
+                    // A pending interactive gate (message body, confirm, long-text
+                    // readback, number pick) consumes the next message locally — the
+                    // model never sees it. Same path as the voice/follow-up turns.
+                    if (Commands.hasPendingGate()) {
+                        val out = Commands.run(this@MainActivity, cmd)
+                        // Never fall through to the router/model while a gate is
+                        // pending — a "send" must never become a chat turn.
+                        vm.appendLocal(
+                            fromUser = false,
+                            text = out ?: "I didn't catch that."
+                        )
+                        return
                     }
 
                     // Simple commands never reach the model: CommandRouter parses them
@@ -486,7 +494,6 @@ private fun tryAnswerLive(
             onNeedPermission()
             return true
         }
-        vm.appendLocal(fromUser = true, text = cmd)
         activity.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             vm.appendLocal(fromUser = false, text = w.weatherReply(activity))
         }

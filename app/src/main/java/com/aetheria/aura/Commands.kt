@@ -2,6 +2,7 @@ package com.aetheria.aura
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -35,6 +36,10 @@ object Commands {
     /** True when the last command asked for a message body ("text Alice" -> waiting). */
     fun hasPendingText(): Boolean = pendingText != null
 
+    /** True when ANY pending interactive gate exists (follow-up answers must not reach the model). */
+    fun hasPendingGate(): Boolean =
+        pendingText != null || pendingConfirm != null || pendingLongSend != null || pendingNumberPick != null
+
     /** Ask for the body of a text message to [who]; the next message is the body. */
     fun promptForText(who: String): String {
         pendingText = who
@@ -49,8 +54,13 @@ object Commands {
         is AuraAction.Call -> withNumber(a, action.phoneNumber) { _, number ->
             describe(ActionExecutor.execute(a, AuraAction.Call(number)))
         }
-        is AuraAction.SendSms -> withNumber(a, action.phoneNumber) { _, number ->
-            describe(ActionExecutor.execute(a, AuraAction.SendSms(number, action.message)))
+        is AuraAction.SendSms -> withNumber(a, action.phoneNumber) { name, number ->
+            if (action.message.isNullOrBlank()) {
+                pendingText = name
+                "What should I say?"
+            } else {
+                sendOrReadback(a, name, number, action.message)
+            }
         }
         else -> describe(ActionExecutor.execute(a, action))
     }
@@ -143,23 +153,34 @@ object Commands {
 
     /** "text Alisha what the hell": work out which leading words are the contact. */
     private fun plainText(a: Activity, rest: String): String {
-        val w = rest.split(Regex("\\s+"))
-        if (w.size > 1) {
-            if (w[0].count { it.isDigit() } >= 7) return sms(a, w[0], w.drop(1).joinToString(" "))
-            if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
-                return "Allow contacts, then ask me again. Nothing was sent."
-            }
-            if (!isContact(a, rest)) {
-                for (n in minOf(3, w.size - 1) downTo 1) {
-                    val name = w.take(n).joinToString(" ")
-                    if (isContact(a, name)) return sms(a, name, w.drop(n).joinToString(" "))
+        val w = rest.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (w.isEmpty()) return "What should I say?"
+        if (w[0].count { it.isDigit() } >= 7) return sms(a, w[0], w.drop(1).joinToString(" "))
+        if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+            return "Allow contacts, then ask me again. Nothing was sent."
+        }
+        // Gather candidates: rows matching the first word + rows matching the
+        // one alias-aware canonical name — then split contact-vs-body in code.
+        val alias = com.aetheria.aura.chat.UserFacts.canonicalName(a, w[0])
+        var rows = queryContacts(a, w[0])
+        if (!alias.equals(w[0], true)) rows = (rows + queryContacts(a, alias)).distinct()
+        when (val split = SendLogic.splitContactAndBody(
+            rows.map { it.first }, w, com.aetheria.aura.chat.UserFacts.SEEDED_ALIASES
+        )) {
+            is SendLogic.BodySplit.Hit ->
+                return sms(a, split.name, split.body)
+            is SendLogic.BodySplit.Ambiguous ->
+                return "Which one — ${split.names.joinToString()}? Say the full name. Nothing was sent."
+            is SendLogic.BodySplit.NoSplit -> {
+                // No name matched any leading prefix: maybe the whole thing is a name.
+                if (isContact(a, rest)) {
+                    pendingText = rest
+                    return "What should I say?"
                 }
                 return "No contact called ${w[0]}. Nothing was sent."
             }
         }
-        pendingText = rest
-        return "What should I say?"
     }
 
     private fun isContact(a: Activity, name: String): Boolean =
@@ -198,7 +219,8 @@ object Commands {
         }
     }
 
-    /** Open a prefilled SMS for a contact name or number. The user taps send. */
+    /** Send an SMS for a contact name or number. <=20 words sends via SmsManager;
+     *  longer reads back and waits for "send". */
     fun sendSms(a: Activity, who: String, body: String): String = sms(a, who.trim(), body)
 
     // ---------------------------------------------------------- Chat20 device verbs
@@ -334,24 +356,39 @@ object Commands {
         return "Opening ${hit.first}"
     }
 
-    private fun sms(a: Activity, who: String, body: String): String {
+    private fun sms(a: Activity, who: String, body: String): String =
+        sendSmsFlow(a, who, body)
+
+    /** THE one SMS send flow (Chat101). Every path — typed, voice, model action,
+     *  agent — ends here: one alias-aware name resolver, <=20 words sends via
+     *  SmsManager, >20 reads back and waits for "send". Exactly one send flow
+     *  per request. [body] null/blank asks for the message first. */
+    fun sendSmsFlow(ctx: Context, who: String, body: String?): String {
+        val w = who.trim()
+        if (w.isEmpty()) return "Who should I text?"
+        if (body.isNullOrBlank()) {
+            pendingText = w
+            return "What should I say?"
+        }
         // Never start the send flow without SEND_SMS — ask once and stop.
-        if (a.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            a.requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 9)
+        if (ctx.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            (ctx as? Activity)?.requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 9)
             return "Allow SMS, then say it again. Nothing was sent."
         }
-        if (a.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            a.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
+        // A raw number needs no contacts permission; a name does.
+        if (w.count { it.isDigit() } >= 7) return sendOrReadback(ctx, w, w, body)
+        if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            (ctx as? Activity)?.requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 7)
             return "Allow contacts, then ask me again. Nothing was sent."
         }
-        val canonical = com.aetheria.aura.chat.UserFacts.canonicalName(a, who)
-        val aliasTarget = canonical.takeIf { !it.equals(who, true) }
-        Log.i("AURA_GENIE", "raw='$who' canonical='$canonical' aliasTarget=${aliasTarget ?: "none"}")
-        var rows = queryContacts(a, who)
+        val canonical = com.aetheria.aura.chat.UserFacts.canonicalName(ctx, w)
+        val aliasTarget = canonical.takeIf { !it.equals(w, true) }
+        Log.i("AURA_GENIE", "raw='$w' canonical='$canonical' aliasTarget=${aliasTarget ?: "none"}")
+        var rows = queryContacts(ctx, w)
         if (aliasTarget != null) {
-            rows = (rows + queryContacts(a, aliasTarget)).distinct()
+            rows = (rows + queryContacts(ctx, aliasTarget)).distinct()
         }
-        return when (val r = SendLogic.resolveSend(rows, who, aliasTarget)) {
+        return when (val r = SendLogic.resolveSend(rows, w, aliasTarget)) {
             is SendLogic.SendResolution.NoMatch ->
                 "No contact called $canonical. Nothing was sent."
             is SendLogic.SendResolution.Ambiguous ->
@@ -361,35 +398,35 @@ object Commands {
                 "${r.name} has more than one number — ${r.options.joinToString { it.second }}? Say which one."
             }
             is SendLogic.SendResolution.DidYouMean -> {
-                pendingConfirm = PendingConfirm(r.name, r.number, who) {
-                    sendOrReadback(a, r.name, r.number, body)
+                pendingConfirm = PendingConfirm(r.name, r.number, w) {
+                    sendOrReadback(ctx, r.name, r.number, body)
                 }
                 "Did you mean ${r.name}? Say yes or no."
             }
             is SendLogic.SendResolution.Clear ->
-                sendOrReadback(a, r.name, r.number, body)
+                sendOrReadback(ctx, r.name, r.number, body)
         }
     }
 
     /** Clear resolution for one name+number: send now, or read back when >20 words. */
-    private fun sendOrReadback(a: Activity, name: String, number: String, body: String): String {
+    private fun sendOrReadback(ctx: Context, name: String, number: String, body: String): String {
         return if (SendLogic.isLongMessage(body)) {
             pendingLongSend = PendingLongSend(who = name, name = name, number = number, body = body)
-            speak(a, "Message for $name. $body. Say send, cancel, or change it.")
+            speak(ctx, "Message for $name. $body. Say send, cancel, or change it.")
             "Message for $name: “$body”. Say “send” to send, “cancel” to discard, or “change it” to re-record."
         } else {
-            sendNow(a, name, number, body)
+            sendNow(ctx, name, number, body)
         }
     }
 
     /** Actually send. Returns only "Sending…" — the receiver is the only one that says "Sent". */
-    private fun sendNow(a: Activity, name: String, number: String, body: String): String {
+    private fun sendNow(ctx: Context, name: String, number: String, body: String): String {
         return try {
-            val sms = a.getSystemService(android.telephony.SmsManager::class.java)
+            val sms = ctx.getSystemService(android.telephony.SmsManager::class.java)
             val sentPi = android.app.PendingIntent.getBroadcast(
-                a, body.hashCode(),
+                ctx, body.hashCode(),
                 Intent(SmsSentReceiver.ACTION)
-                    .setClass(a, SmsSentReceiver::class.java)
+                    .setClass(ctx, SmsSentReceiver::class.java)
                     .putExtra(SmsSentReceiver.EXTRA_LABEL, name)
                     .putExtra(SmsSentReceiver.EXTRA_BODY, body)
                     .putExtra(SmsSentReceiver.EXTRA_NUMBER, number),
@@ -404,10 +441,10 @@ object Commands {
         }
     }
 
-    private fun queryContacts(a: Activity, canonical: String): List<Triple<String, String, Int>> {
+    private fun queryContacts(ctx: Context, canonical: String): List<Triple<String, String, Int>> {
         val rows = mutableListOf<Triple<String, String, Int>>()
         val likeArg = "%$canonical%"
-        a.contentResolver.query(
+        ctx.contentResolver.query(
             Phone.CONTENT_URI,
             arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.TYPE),
             Phone.DISPLAY_NAME + " LIKE ?",
@@ -424,21 +461,21 @@ object Commands {
     private fun phoneLabel(type: Int): String = SendLogic.phoneLabel(type)
 
     /** Android TextToSpeech readback for long messages. Never crashes the flow. */
-    private fun speak(a: Activity, text: String) {
+    private fun speak(ctx: Context, text: String) {
         try {
             val holder = arrayOfNulls<android.speech.tts.TextToSpeech>(1)
-            holder[0] = android.speech.tts.TextToSpeech(a) { status ->
+            holder[0] = android.speech.tts.TextToSpeech(ctx) { status ->
                 if (status == android.speech.tts.TextToSpeech.SUCCESS) {
                     holder[0]?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null)
                 } else {
                     Log.i("AURA_SMS", "TTS unavailable (status=$status); showing text only")
-                    android.widget.Toast.makeText(a, text, android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
                     holder[0]?.shutdown()
                 }
             }
         } catch (e: Exception) {
             Log.i("AURA_SMS", "TTS unavailable: ${e.message}")
-            android.widget.Toast.makeText(a, text, android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
