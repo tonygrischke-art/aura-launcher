@@ -506,13 +506,25 @@ private fun tryAnswerLive(
 fun AuraTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
+            // Orb-swept palette: deck glass + sweep hexes (exact, from OrbView/OrbTheme)
             primary = Color(0xFF00E5FF),
             secondary = Color(0xFF8B5CF6),
-            background = Color.Black,
-            surface = Color.Black,
+            tertiary = Color(0xFFFF4DC4),
             onPrimary = Color.Black,
+            onSecondary = Color.Black,
+            onTertiary = Color.Black,
+            background = Color.Black,
+            surface = Color(0xFF0B0F14),           // exact deck panel
+            surfaceVariant = Color(0xFF14181F),      // exact Eve bubble
+            surfaceContainer = Color(0xFF0B0F14),
+            surfaceContainerLow = Color(0xCC0B0F14),
+            surfaceContainerHigh = Color(0xFF14181F),
+            surfaceContainerHighest = Color(0xFF14181F),
+            outline = Color(0x80FFFFFF),             // exact orb rim 1dp 50% white
+            outlineVariant = Color(0x1AFFFFFF),
             onBackground = Color.White,
             onSurface = Color.White,
+            onSurfaceVariant = Color(0xB3FFFFFF),
         ),
         content = content
     )

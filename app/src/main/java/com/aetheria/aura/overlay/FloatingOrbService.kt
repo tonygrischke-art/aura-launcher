@@ -254,6 +254,9 @@ class FloatingOrbService : Service() {
         }
         orbView = added.first
         orbParams = added.second
+        // Never start on the rail's Edit trigger (Chat102).
+        clampOrbOutOfRailEdit(added.second)
+        orbView?.let { updateOverlayLayout(it, added.second, "orb rail-edit clamp") }
         orbView?.startAnimation()
         Log.i(TAG, "orb overlay added at (${added.second.x}, ${added.second.y}) size=${added.second.width}")
     }
@@ -270,6 +273,36 @@ class FloatingOrbService : Service() {
         updateDismissHover()
     }
 
+    /** The rail's Edit trigger zone, in screen px (window-y), or null when unknown.
+     *  The launcher reports it via AuraPrefs (Chat102). */
+    private fun railEditZone(): android.graphics.RectF? {
+        com.aetheria.aura.AuraPrefs.init(this)
+        val top = com.aetheria.aura.AuraPrefs.railEditTopPx
+        val bottom = com.aetheria.aura.AuraPrefs.railEditBottomPx
+        if (top < 0f || bottom <= top) return null
+        // The rail hugs the right edge; only exclude the zone on that side.
+        val width = resources.displayMetrics.widthPixels
+        return android.graphics.RectF(0f, top, width.toFloat(), bottom)
+    }
+
+    /** If [p] (orb window) overlaps the rail Edit zone, move it just above the
+     *  zone — or below it when there is no room above. Returns true if moved. */
+    private fun clampOrbOutOfRailEdit(p: WindowManager.LayoutParams): Boolean {
+        val zone = railEditZone() ?: return false
+        val width = resources.displayMetrics.widthPixels
+        if (p.x + p.width / 2 < width / 2) return false  // docked left: clear of the rail
+        val orbTop = p.y.toFloat()
+        val orbBottom = (p.y + p.height).toFloat()
+        if (orbBottom <= zone.top || orbTop >= zone.bottom) return false
+        val margin = (8 * resources.displayMetrics.density).toInt()
+        p.y = (zone.top - p.height - margin).toInt()
+        if (p.y < 0) {
+            p.y = (zone.bottom + margin).toInt()
+        }
+        Log.i(TAG, "orb clamped clear of rail Edit trigger -> y=${p.y}")
+        return true
+    }
+
     /** Snap the orb flush to whichever horizontal edge is nearer. */
     private fun snapOrbToNearestEdge() {
         val p = orbParams ?: return
@@ -277,6 +310,11 @@ class FloatingOrbService : Service() {
         val dm = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
         val edge = if (p.x + p.width / 2 < dm.widthPixels / 2) 0 else (dm.widthPixels - p.width).coerceAtLeast(0)
         p.x = edge
+        val moved = clampOrbOutOfRailEdit(p)
+        if (moved) {
+            val clampedY = p.y.coerceIn(0, (dm.heightPixels - p.height).coerceAtLeast(0))
+            p.y = clampedY
+        }
         orbView?.let { updateOverlayLayout(it, p, "orb snap") }
         Log.i(TAG, "orb snapped to ${if (edge == 0) "left" else "right"} edge at (${p.x}, ${p.y})")
     }
@@ -307,15 +345,19 @@ class FloatingOrbService : Service() {
         if (imeTop != null && imeTop in 1 until dm.heightPixels) {
             usableBottom = minOf(usableBottom, imeTop)
         }
+        val before = p.y
         val nx = p.x.coerceIn(0, (dm.widthPixels - p.width).coerceAtLeast(0))
-        val ny = p.y.coerceIn(0, (usableBottom - p.height).coerceAtLeast(0))
-        if (nx != p.x || ny != p.y) {
+        p.y = p.y.coerceIn(0, (usableBottom - p.height).coerceAtLeast(0))
+        // Never rest on the rail's Edit trigger (Chat102).
+        clampOrbOutOfRailEdit(p)
+        p.y = p.y.coerceIn(0, (usableBottom - p.height).coerceAtLeast(0))
+        if (nx != p.x || p.y != before) {
             p.x = nx
-            p.y = ny
             orbView?.let { updateOverlayLayout(it, p, "orb reclamp ($reason)") }
-            Log.i(TAG, "orb reclamp ($reason): -> ($nx, $ny) [imeTop=$imeTop, usableBottom=$usableBottom]")
+            Log.i(TAG, "orb reclamp ($reason): -> ($nx, ${p.y}) [imeTop=$imeTop, usableBottom=$usableBottom]")
         } else {
-            Log.i(TAG, "orb reclamp ($reason): already in bounds ($nx, $ny) [imeTop=$imeTop]")
+            p.x = nx
+            Log.i(TAG, "orb reclamp ($reason): already in bounds ($nx, ${p.y}) [imeTop=$imeTop]")
         }
     }
 
@@ -558,6 +600,7 @@ class FloatingOrbService : Service() {
             strokeWidth = 2.2f * dp
         }
         private val bloomPaint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
+        private var talkRimPaint: Paint? = null
         private val bloomMatrix = Matrix()
         private val ribbonPath = Path()
         private var haloShader: RadialGradient? = null
@@ -571,6 +614,9 @@ class FloatingOrbService : Service() {
             invalidate()
         }
         private var fadeIdle: Runnable? = null
+        // Live audio feed (Chat102): real mic level / TTS speaking state.
+        private var smoothedMic = 0f
+        private var smoothedTts = 0f
 
         private var downX = 0f
         private var downY = 0f
@@ -589,6 +635,10 @@ class FloatingOrbService : Service() {
 
         init {
             alpha = IDLE_ALPHA
+            // The clipboard read (Chat102) borrows this window briefly to gain
+            // focus — the view must be able to hold it.
+            isFocusable = true
+            isFocusableInTouchMode = true
             setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -679,20 +729,21 @@ class FloatingOrbService : Service() {
         }
 
         private fun drawRibbon(canvas: Canvas, cx: Float, cy: Float, baseR: Float, lobes: Int, amp: Float, phase: Float) {
+            val voice = (smoothedMic + smoothedTts).coerceIn(0f, 1f)
             makeRibbonPath(cx, cy, baseR, lobes, amp, phase)
             // Faint translucent fill
             fillPaint.shader = sweepShader
-            fillPaint.alpha = 46
+            fillPaint.alpha = (46 + 50 * voice).toInt()
             fillPaint.blendMode = null
             canvas.drawPath(ribbonPath, fillPaint)
             // Glowing outer stroke (additive)
             glowPaint.shader = sweepShader
-            glowPaint.alpha = 100
+            glowPaint.alpha = (100 + 155 * voice).toInt()
             glowPaint.blendMode = BlendMode.PLUS
             canvas.drawPath(ribbonPath, glowPaint)
             // Bright additive core stroke
             corePaint.shader = sweepShader
-            corePaint.alpha = 235
+            corePaint.alpha = (235f + 20f * voice).toInt().coerceAtMost(255)
             corePaint.blendMode = BlendMode.PLUS
             canvas.drawPath(ribbonPath, corePaint)
             fillPaint.shader = null
@@ -707,8 +758,13 @@ class FloatingOrbService : Service() {
             val cy = height / 2f
             val t = animTime
 
-            // Breathing scale 0.97..1.03 over 3.2s; the shell stays geometrically still.
-            val breath = 1f + 0.03f * sin((t / 3200f) * 2.0 * PI).toFloat()
+            // Chat102: react to the real mic/TTS feed, not just the clock.
+            smoothedMic += (com.aetheria.aura.SpeechLevel.micLevel - smoothedMic) * 0.35f
+            smoothedTts += ((if (com.aetheria.aura.SpeechLevel.ttsSpeaking) 1f else 0f) - smoothedTts) * 0.18f
+            val voice = (smoothedMic + smoothedTts).coerceIn(0f, 1f)
+
+            // Breathing scale 0.97..1.03 (+ up to 0.05 more with voice); shell stays geometrically still otherwise.
+            val breath = 1f + (0.03f + 0.05f * voice) * sin((t / 3200f) * 2.0 * PI).toFloat()
             canvas.save()
             canvas.scale(breath, breath, cx, cy)
 
@@ -734,10 +790,24 @@ class FloatingOrbService : Service() {
 
             // 3. Shell rim — 1dp white ring at ~50%
             canvas.drawCircle(cx, cy, radius - 0.5f * dp, rimPaint)
+            // 3b. Spoken pulse (Chat102): a mint rim that breathes while TTS is speaking
+            if (smoothedTts > 0.05f) {
+                if (talkRimPaint == null) {
+                    talkRimPaint = Paint().apply {
+                        isAntiAlias = true
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.5f * dp
+                        color = Color.parseColor("#98FFCE")
+                    }
+                }
+                val pulse = 0.5f + 0.5f * sin((t / 160f) * 2.0 * PI).toFloat()
+                talkRimPaint!!.alpha = (70 + 150 * smoothedTts * pulse).toInt()
+                canvas.drawCircle(cx, cy, radius + (3f + 4f * pulse) * dp, talkRimPaint!!)
+            }
 
             // 4./5. Ribbons — 3 overlapping closed wavy loops at ~75% of the diameter
             val ribbonR = radius * 0.75f
-            val amp = ribbonR * 0.24f
+            val amp = ribbonR * (0.24f + 0.22f * voice)          // voice drives ribbon ripple
             if (sweepShader == null) {
                 // Sweep clockwise from 3 o'clock: right magenta -> bottom aqua/cyan ->
                 // lower-left mint -> left aqua -> top violet -> upper-right magenta-pink.
@@ -798,7 +868,7 @@ class FloatingOrbService : Service() {
 
     /**
      * Clipboard read, on request only. Removes FLAG_NOT_FOCUSABLE from the orb
-     * window, waits for window focus (300ms max), reads, then restores the
+     * window, waits for window focus (1500ms max), reads, then restores the
      * flag in a finally-style path. On timeout the caller is told the read
      * failed; the flag is restored either way.
      */
@@ -826,7 +896,16 @@ class FloatingOrbService : Service() {
             callback(text, note)
         }
         p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-        updateOverlayLayout(v, p, "orb clipboard read")
+        try {
+            updateOverlayLayout(v, p, "orb clipboard read")
+        } catch (e: Exception) {
+            // The flag was already cleared — restore it before bailing out.
+            Log.e(TAG, "clipboard read: updateViewLayout threw (${e.message}); restoring flag")
+            restore()
+            callback(null, "window error: ${e.message}")
+            return
+        }
+        v.requestFocus()
         val handler = Handler(Looper.getMainLooper())
         val startedAt = android.os.SystemClock.uptimeMillis()
         val poll = object : Runnable {
@@ -834,6 +913,7 @@ class FloatingOrbService : Service() {
                 val waited = (android.os.SystemClock.uptimeMillis() - startedAt).toInt()
                 when {
                     v.hasWindowFocus() -> {
+                        Log.i(TAG, "clipboard read: window focused after ${waited}ms")
                         try {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
@@ -850,8 +930,8 @@ class FloatingOrbService : Service() {
                             finish(null, "error: ${e.message}")
                         }
                     }
-                    waited >= 300 -> {
-                        Log.w(TAG, "clipboard read failed: timeout after 300ms without window focus")
+                    waited >= 1500 -> {
+                        Log.w(TAG, "clipboard read failed: timeout after 1500ms without window focus")
                         finish(null, "timeout: orb window never gained focus")
                     }
                     else -> handler.postDelayed(this, 25)
@@ -1255,7 +1335,7 @@ class FloatingOrbService : Service() {
                         setTextColor(Color.argb(245, 255, 255, 255))
                         textSize = 12f
                         gravity = Gravity.CENTER
-                        minWidth = (88 * dp).toInt()
+                        maxLines = 2
                         setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
                         background = android.graphics.drawable.GradientDrawable().apply {
                             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
@@ -1347,6 +1427,7 @@ class FloatingOrbService : Service() {
                 setTextColor(Color.argb(235, 255, 255, 255))
                 textSize = 12.5f
                 maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             rowV.addView(smallBtn("✕", "Hide button", { hide(btn.id) }),
                 LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()))
@@ -1377,6 +1458,8 @@ class FloatingOrbService : Service() {
                     text = "${btn.label}  ·  ${btn.group}"
                     setTextColor(Color.argb(180, 255, 255, 255))
                     textSize = 12.5f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 root.addView(rowV)
             }
@@ -1668,12 +1751,20 @@ class FloatingOrbService : Service() {
         scroll.addView(reply)
         card.addView(scroll)
 
-        // Input row: EditText + mic + send
-        val row = LinearLayout(ctx).apply {
+        // Input — full width (Chat102: it was squeezed to ~24dp between mic/Send).
+        val inputRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (4 * dp).toInt()
+            }
         }
-        row.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(input, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // Controls row: mic left, Send right — input no longer competes with them.
         val mic = ImageButton(ctx).apply {
             setImageResource(android.R.drawable.ic_input_get)
             setBackgroundColor(Color.TRANSPARENT)
@@ -1681,9 +1772,10 @@ class FloatingOrbService : Service() {
             isFocusable = true
         }
         mic.setOnClickListener { startDeckListening(input, reply) }
-        row.addView(mic, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply {
-            setMargins((6 * dp).toInt(), 0, (6 * dp).toInt(), 0)
+        inputRow.addView(mic, LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt()).apply {
+            setMargins(0, 0, (6 * dp).toInt(), 0)
         })
+        inputRow.addView(View(ctx), LinearLayout.LayoutParams(0, 0, 1f))
         val send = Button(ctx).apply {
             text = "Send"
             setTextColor(Color.parseColor("#0B0F14"))
@@ -1692,7 +1784,7 @@ class FloatingOrbService : Service() {
                 cornerRadius = 18f * dp
                 setColor(Color.parseColor("#7CE8FF"))
             }
-            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+            setPadding((18 * dp).toInt(), (8 * dp).toInt(), (18 * dp).toInt(), (8 * dp).toInt())
             isFocusable = true
         }
         send.setOnClickListener {
@@ -1702,8 +1794,8 @@ class FloatingOrbService : Service() {
                 handleDeckText(t, reply)
             }
         }
-        row.addView(send, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        card.addView(row)
+        inputRow.addView(send, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        card.addView(inputRow)
 
         // Tap outside this window (watched via FLAG_WATCH_OUTSIDE_TOUCH) closes the deck.
         container.setOnTouchListener { _, event ->

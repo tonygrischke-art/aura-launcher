@@ -19,6 +19,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -481,7 +484,7 @@ fun AuraHomeScreen(
                     )
                     Spacer(Modifier.size(9.dp))
                     Text(
-                        "Aura Brief — 3 things today",
+                        "Eve Brief — 3 things today",
                         color = Color.White.copy(alpha = 0.9f),
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f)
@@ -739,7 +742,18 @@ fun AuraHomeScreen(
                 Modifier
                     .size(width = 120.dp, height = 2.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0x40FFFFFF))
+                    .background(
+                        // Flat home line, tinted with the orb's cyan→magenta
+                        // sweep gradient (exact sweep hexes from OrbView).
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF00E5FF),
+                                Color(0xFF5AD0FF),
+                                Color(0xFFB388FF),
+                                Color(0xFFFF4DC4)
+                            )
+                        )
+                    )
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -778,7 +792,16 @@ fun AuraHomeScreen(
             // reassign it, or tap this to fill an empty slot.
             SidebarTile(
                 "Edit",
-                modifier = Modifier.clickable { editingIndex = slots.size }
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        // Report the Edit trigger's window y-range so the
+                        // floating orb can clamp itself clear of it (Chat102).
+                        val top = coords.positionInWindow().y
+                        com.aetheria.aura.AuraPrefs.setRailEditZone(
+                            top, top + coords.size.height
+                        )
+                    }
+                    .clickable { editingIndex = slots.size }
             ) {
                 Text("+", color = OrbTheme.Cyan, fontSize = 18.sp)
             }

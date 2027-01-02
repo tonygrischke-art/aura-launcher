@@ -157,5 +157,29 @@ object AuraPrefs {
     private const val KEY_SHIZUKU_ENABLED = "shizuku_enabled"
     private const val KEY_ORB_ENABLED = "orb_enabled"
 
+    /** Rail Edit trigger zone (window-y px, reported by the launcher via onGloballyPositioned).
+     *  The floating orb must never rest on top of it. -1 = unknown (no clamp). */
+    var railEditTopPx: Float
+        get() = prefs?.getFloat(KEY_RAIL_EDIT_TOP, -1f) ?: -1f
+        private set(value) {
+            prefs?.edit()?.putFloat(KEY_RAIL_EDIT_TOP, value)?.apply()
+        }
+
+    var railEditBottomPx: Float
+        get() = prefs?.getFloat(KEY_RAIL_EDIT_BOTTOM, -1f) ?: -1f
+        private set(value) {
+            prefs?.edit()?.putFloat(KEY_RAIL_EDIT_BOTTOM, value)?.apply()
+        }
+
+    fun setRailEditZone(topPx: Float, bottomPx: Float) {
+        if (topPx < 0f || bottomPx <= topPx) return
+        if (kotlin.math.abs(topPx - railEditTopPx) < 4f && kotlin.math.abs(bottomPx - railEditBottomPx) < 4f) return
+        // One atomic edit so the orb never reads a half-updated zone.
+        prefs?.edit()?.putFloat(KEY_RAIL_EDIT_TOP, topPx)?.putFloat(KEY_RAIL_EDIT_BOTTOM, bottomPx)?.apply()
+    }
+
+    private const val KEY_RAIL_EDIT_TOP = "rail_edit_top"
+    private const val KEY_RAIL_EDIT_BOTTOM = "rail_edit_bottom"
+
     private var prefs: SharedPreferences? = null
 }

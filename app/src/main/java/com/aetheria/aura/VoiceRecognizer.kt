@@ -64,7 +64,11 @@ class VoiceRecognizer(private val context: Context) {
 
             override fun onBeginningOfSpeech() = Unit
 
-            override fun onRmsChanged(rmsDB: Float) = Unit
+            override fun onRmsChanged(rmsDB: Float) {
+                // Real mic level for the orb's animation (Chat102).
+                com.aetheria.aura.SpeechLevel.micLevel =
+                    com.aetheria.aura.SpeechLevel.normalizeRms(rmsDB)
+            }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -74,6 +78,7 @@ class VoiceRecognizer(private val context: Context) {
 
             override fun onError(error: Int) {
                 listening = false
+                com.aetheria.aura.SpeechLevel.micLevel = 0f
                 onListeningChanged?.invoke(false)
                 Log.i(TAG, "onError code=$error")
                 onError?.invoke(describe(error))
@@ -82,6 +87,7 @@ class VoiceRecognizer(private val context: Context) {
 
             override fun onResults(results: Bundle?) {
                 listening = false
+                com.aetheria.aura.SpeechLevel.micLevel = 0f
                 onListeningChanged?.invoke(false)
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -121,6 +127,7 @@ class VoiceRecognizer(private val context: Context) {
     /** Cancel the session without reporting an error (user tapped stop). */
     fun stop() {
         listening = false
+        com.aetheria.aura.SpeechLevel.micLevel = 0f
         onListeningChanged?.invoke(false)
         try {
             recognizer?.cancel()

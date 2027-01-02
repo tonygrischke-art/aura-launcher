@@ -460,14 +460,38 @@ object Commands {
 
     private fun phoneLabel(type: Int): String = SendLogic.phoneLabel(type)
 
+    private var speechSeq = 0
+
     /** Android TextToSpeech readback for long messages. Never crashes the flow. */
     private fun speak(ctx: Context, text: String) {
+        com.aetheria.aura.SpeechLevel.ttsSpeaking = true
         try {
             val holder = arrayOfNulls<android.speech.tts.TextToSpeech>(1)
             holder[0] = android.speech.tts.TextToSpeech(ctx) { status ->
                 if (status == android.speech.tts.TextToSpeech.SUCCESS) {
-                    holder[0]?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null)
+                    holder[0]?.setOnUtteranceProgressListener(
+                        object : android.speech.tts.UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                com.aetheria.aura.SpeechLevel.ttsSpeaking = true
+                            }
+                            override fun onDone(utteranceId: String?) {
+                                com.aetheria.aura.SpeechLevel.ttsSpeaking = false
+                                holder[0]?.shutdown()
+                            }
+                            @Deprecated("required override")
+                            override fun onError(utteranceId: String?) {
+                                com.aetheria.aura.SpeechLevel.ttsSpeaking = false
+                                holder[0]?.shutdown()
+                            }
+                        }
+                    )
+                    val params = android.os.Bundle()
+                    holder[0]?.speak(
+                        text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params,
+                        "aura-${speechSeq++}"
+                    )
                 } else {
+                    com.aetheria.aura.SpeechLevel.ttsSpeaking = false
                     Log.i("AURA_SMS", "TTS unavailable (status=$status); showing text only")
                     android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
                     holder[0]?.shutdown()
@@ -475,6 +499,7 @@ object Commands {
             }
         } catch (e: Exception) {
             Log.i("AURA_SMS", "TTS unavailable: ${e.message}")
+            com.aetheria.aura.SpeechLevel.ttsSpeaking = false
             android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
